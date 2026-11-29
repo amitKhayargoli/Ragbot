@@ -1,0 +1,25 @@
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  source-checks:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: latest
+      - run: uv sync --directory backend --dev --frozen
+      - run: uv run --directory backend ruff format --check src tests
+      - run: uv run --directory backend ruff check src tests
+      - run: uv run --directory backend mypy src
+      - run: uv run --directory backend pytest
