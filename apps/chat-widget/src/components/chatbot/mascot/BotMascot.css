@@ -1,0 +1,103 @@
+.cbm-root {
+  --cbm-width: 160px;
+  --cbm-ratio: 1 / 1;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: min(var(--cbm-width), 100%);
+  aspect-ratio: var(--cbm-ratio);
+  overflow: hidden;
+  border-radius: inherit;
+  contain: layout paint;
+  vertical-align: middle;
+}
+
+.cbm-motion {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  transform-origin: center;
+  animation: cbm-float 4.2s ease-in-out infinite;
+}
+
+.cbm-art {
+  position: relative;
+  top: 50%;
+  display: block;
+  width: 100%;
+  aspect-ratio: 414 / 623;
+  background-repeat: no-repeat;
+  transform: translateY(-50%) scale(1.34);
+  transform-origin: center;
+}
+
+.cbm-root--portrait .cbm-art {
+  height: 100%;
+  aspect-ratio: 414 / 623;
+  transform: translateY(-50%);
+}
+
+.cbm-fallback-icon {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: #d8c9ff;
+  background: linear-gradient(145deg, #242044, #100e25);
+  font-size: calc(var(--cbm-width) * 0.4);
+}
+
+.cbm-root--light .cbm-fallback-icon {
+  color: #765fc0;
+  border: 1px solid rgb(125 102 190 / 20%);
+  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #eee8ff 66%, #dfd4f8 100%);
+}
+
+.cbm-motion[data-state='greeting'],
+.cbm-motion[data-state='success'] {
+  animation: cbm-bounce 1.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.cbm-motion[data-state='thinking'] {
+  animation: cbm-think 3s ease-in-out infinite;
+}
+
+.cbm-motion[data-state='responding'] {
+  animation-duration: 2.7s;
+}
+
+.cbm-motion[data-state='sleeping'] {
+  animation-duration: 7s;
+}
+
+.cbm-motion[data-state='error'] {
+  animation: none;
+}
+
+.cbm-motion[data-paused='true'] {
+  animation-play-state: paused;
+}
+
+@keyframes cbm-float {
+  0%, 100% { transform: translateY(0) rotate(-0.7deg); }
+  50% { transform: translateY(-2.5%) rotate(0.7deg); }
+}
+
+@keyframes cbm-bounce {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  35% { transform: translateY(-5%) rotate(-2deg); }
+  70% { transform: translateY(-1%) rotate(1.5deg); }
+}
+
+@keyframes cbm-think {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  50% { transform: translateY(-1.5%) rotate(3deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cbm-motion {
+    animation: none !important;
+    transform: none !important;
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@ragbot/web-sdk",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc --noEmit false --outDir dist --declaration --declarationMap false --sourceMap false",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node -e \"console.log('web-sdk: no tests yet')\""
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.35.0",
+    "eslint": "^9.35.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.42.0"
+  }
+}

@@ -1,0 +1,62 @@
+export type BotState =
+  | 'idle'
+  | 'greeting'
+  | 'listening'
+  | 'thinking'
+  | 'responding'
+  | 'success'
+  | 'sleeping'
+  | 'error';
+
+export type BotFrame = readonly [index: number, duration: number];
+
+export type BotAnimation = {
+  frames: readonly BotFrame[];
+  loop: boolean;
+  reducedFrame: number;
+};
+
+export const BOT_FRAME_COUNT = 6;
+
+export const animations: Record<BotState, BotAnimation> = {
+  idle: {
+    frames: [[0, 2600], [4, 90], [5, 130], [2, 420], [0, 1700]],
+    loop: true,
+    reducedFrame: 0,
+  },
+  greeting: {
+    frames: [[0, 100], [1, 180], [2, 460], [3, 220], [5, 220]],
+    loop: false,
+    reducedFrame: 1,
+  },
+  listening: {
+    frames: [[0, 2000], [4, 100], [5, 1300]],
+    loop: true,
+    reducedFrame: 0,
+  },
+  thinking: {
+    frames: [[5, 1300], [4, 120], [0, 1100]],
+    loop: true,
+    reducedFrame: 5,
+  },
+  responding: {
+    frames: [[0, 720], [1, 260], [5, 720], [4, 110]],
+    loop: true,
+    reducedFrame: 1,
+  },
+  success: {
+    frames: [[1, 140], [2, 440], [3, 380], [2, 240], [5, 180]],
+    loop: false,
+    reducedFrame: 2,
+  },
+  sleeping: {
+    frames: [[3, 1000]],
+    loop: false,
+    reducedFrame: 3,
+  },
+  error: {
+    frames: [[5, 1000]],
+    loop: false,
+    reducedFrame: 5,
+  },
+};
