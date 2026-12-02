@@ -1,0 +1,249 @@
+:root { font-synthesis: none; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+/* No monospace anywhere, including the browser's default styling for code blocks. */
+pre, code, kbd, samp { font-family: inherit; }
+
+/* Springs. A damped oscillator sampled into linear(), so press/release and popovers settle
+   with real overshoot instead of stopping dead. theme.ts holds the cubic-bezier fallbacks.
+   `:root:root` is deliberate: Emotion injects its own `:root` later in the cascade. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root:root {
+    /* zeta 0.56: peaks 12% past target at 41% of the timeline, settles by the end.
+       The gentle onset is what makes it read slow; a stiffer curve reaches full scale in a few frames. */
+    --ease-spring: linear(0, 0.035, 0.1248, 0.2487, 0.3895, 0.5332, 0.6695, 0.7914, 0.8947, 0.9775, 1.0398, 1.083, 1.1093, 1.1216, 1.1227, 1.1156, 1.103, 1.0872, 1.07, 1.0531, 1.0373, 1.0236, 1.0122, 1.0033, 0.9967, 0.9924, 0.99, 0.9891, 0.9893, 0.9905, 0.9922, 0.9942, 0.9962, 0.9982, 1);
+    /* zeta 0.68: firm press, 5.5% peak at 56%, no visible bounce on the way down */
+    --ease-spring-soft: linear(0, 0.0228, 0.0819, 0.1653, 0.2629, 0.3668, 0.4708, 0.5703, 0.6624, 0.7448, 0.8167, 0.8776, 0.9278, 0.968, 0.999, 1.022, 1.038, 1.0482, 1.0536, 1.0554, 1.0543, 1.0512, 1.0468, 1.0415, 1.0359, 1.0303, 1.0248, 1.0198, 1.0153, 1.0113, 1.008, 1.0052, 1.003, 1.0013, 1);
+    /* zeta 0.62: for colour and surface hovers, 9% peak at 50% */
+    --ease-spring-hover: linear(0, 0.0254, 0.0916, 0.1851, 0.2944, 0.4102, 0.5253, 0.6344, 0.7338, 0.821, 0.8951, 0.9558, 1.0035, 1.0393, 1.0644, 1.0804, 1.0888, 1.0911, 1.0888, 1.0832, 1.0753, 1.0661, 1.0564, 1.0468, 1.0378, 1.0295, 1.0223, 1.0161, 1.0111, 1.0072, 1.0042, 1.0022, 1.0009, 1.0002, 1);
+  }
+}
+
+/* Signature: the source stamp. Source names, URLs, counts and dates keep tabular figures
+   for column alignment, marked by the hairline tick at the start of the row. */
+.stamp, .mono { font-variant-numeric: tabular-nums; letter-spacing: 0; }
+
+/* Login: one ink rail, one index card, accent only on the primary action. */
+.login-screen { --login-rail: #17161c; --login-rail-text: #f2f0ed; --login-rail-muted: #9b9aa3; --login-canvas: #f6f6f7; --login-card-bg: #ffffff; --login-text: #17181b; --login-secondary: #55575f; --login-muted: #797b84; --login-hairline: rgba(23, 24, 27, .1); --login-hairline-strong: rgba(23, 24, 27, .18); --login-accent: #6c55b5; --login-accent-hover: #5b459f; --login-accent-text: #fff; --login-disabled-bg: rgba(23, 24, 27, .07); --login-disabled-text: #797b84; min-height: 100dvh; display: grid; grid-template-columns: minmax(320px, .88fr) minmax(420px, 1.12fr); background: var(--login-canvas); color: var(--login-text); }
+.login-screen--dark { --login-rail: #131418; --login-rail-text: #eceef2; --login-rail-muted: #8e919a; --login-canvas: #101114; --login-card-bg: #17181c; --login-text: #eceef2; --login-secondary: #a3a6ae; --login-muted: #7e828b; --login-hairline: rgba(236, 238, 242, .1); --login-hairline-strong: rgba(236, 238, 242, .18); --login-accent: #9b86e6; --login-accent-hover: #ac9aee; --login-accent-text: #17181b; --login-disabled-bg: rgba(236, 238, 242, .1); --login-disabled-text: #7e828b; }
+.login-rail { position: relative; display: flex; flex-direction: column; overflow: hidden; padding: 40px; background: var(--login-rail); color: var(--login-rail-text); }
+.login-rail-mesh { position: absolute; inset: 0; opacity: .55; }
+.login-rail-mesh::after { content: ''; position: absolute; inset: 0; background: rgba(23, 22, 28, .5); }
+.login-rail-content { position: relative; z-index: 1; display: flex; flex: 1; flex-direction: column; gap: 40px; }
+.login-rail-avatar { width: 32px !important; height: 32px !important; border-radius: 8px; background: transparent; }
+.login-screen .login-rail-name { margin: 0; font-size: 1rem; font-weight: 500; letter-spacing: 0; line-height: 1.3; color: var(--login-rail-text); }
+.login-screen .login-rail-sub { margin: 2px 0 0; font-size: .75rem; line-height: 1.3; color: var(--login-rail-muted); }
+.login-rail-foot { display: grid; gap: 32px; margin-top: auto; }
+.login-screen .login-rail-title { max-width: 24ch; margin: 0; font-size: clamp(1.625rem, 1.2vw + 1.25rem, 2.125rem); font-weight: 500; letter-spacing: -.02em; line-height: 1.15; color: var(--login-rail-text); }
+.login-screen .login-rail-description { max-width: 40ch; margin: 16px 0 0; font-size: .9375rem; line-height: 1.6; color: var(--login-rail-muted); }
+.login-rail-sources { display: grid; gap: 8px; padding-top: 20px; border-top: 1px solid rgba(242, 240, 237, .12); }
+.login-screen .login-rail-source-label { margin: 0; font-size: .6875rem; letter-spacing: .01em; color: var(--login-rail-muted); }
+.login-screen .login-rail-source-list { margin: 0; font-size: .75rem; font-variant-numeric: tabular-nums; line-height: 1.6; color: color-mix(in srgb, var(--login-rail-text) 76%, transparent); }
+.login-form-pane { display: grid; min-width: 0; place-items: center; padding: 40px; background: var(--login-canvas); }
+.login-form-column { display: grid; gap: 16px; width: min(100%, 400px); }
+.login-form-top { display: flex; justify-content: flex-end; }
+.login-screen .login-theme-toggle { margin: -8px -8px 0 0; color: var(--login-muted); }
+.login-screen .login-card { width: 100%; padding: 32px; border: 1px solid var(--login-hairline) !important; border-radius: 14px; background: var(--login-card-bg) !important; box-shadow: none; }
+.login-screen .login-card-title { margin: 0; font-size: 1.375rem; font-weight: 500; letter-spacing: -.015em; line-height: 1.25; color: var(--login-text); }
+.login-screen .login-card-subtitle { margin: 8px 0 24px; font-size: .8125rem; line-height: 1.5; color: var(--login-secondary); }
+.login-screen .login-card-alert { margin-bottom: 24px; border-radius: 8px; }
+.login-screen .MuiButton-root { min-height: 42px; border-radius: 8px; font-weight: 500; }
+.login-screen .MuiButton-containedPrimary { background-color: var(--login-accent); color: var(--login-accent-text); }
+.login-screen .MuiButton-containedPrimary:hover:not(:disabled) { background-color: var(--login-accent-hover); }
+.login-screen .MuiButton-containedPrimary.Mui-disabled { background-color: var(--login-disabled-bg); color: var(--login-disabled-text); }
+.login-screen .MuiOutlinedInput-root { border-radius: 8px; }
+.login-screen .MuiOutlinedInput-notchedOutline { border-color: var(--login-hairline-strong); }
+.login-screen .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline { border-color: color-mix(in srgb, var(--login-text) 30%, transparent); }
+.login-screen .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline { border-color: var(--login-text); border-width: 1px; }
+.login-screen .MuiInputLabel-root.Mui-focused { color: var(--login-secondary); }
+
+.session-loading { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 16px; }
+.session-loading-avatar { width: 40px !important; height: 40px !important; border-radius: 10px; background: transparent; }
+
+/* Shell */
+.topbar { border-bottom: 1px solid var(--hairline); background: var(--panel) !important; }
+.sidebar { display: flex; flex-direction: column; height: 100%; padding: 16px; background: var(--panel); border-right: 1px solid var(--hairline); }
+.brand-lockup { padding: 0 0 20px; }
+.brand-avatar { width: 32px !important; height: 32px !important; border: 1px solid var(--hairline); background: var(--surface-raised); }
+.brand-name { font-size: 1rem; font-weight: 500; line-height: 1.2; letter-spacing: -.01em; }
+.brand-sub { font-size: .6875rem; line-height: 1.3; color: var(--ink-secondary); }
+.nav-label { margin: 24px 8px 8px !important; color: var(--ink-secondary); font-size: 0.75rem !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none; }
+.chatbot-select { background: var(--canvas); border-radius: 8px; }
+.sidebar .MuiListItemButton-root { min-height: 34px; margin: 2px 0; padding-inline: 8px; }
+.sidebar .MuiListItemIcon-root { min-width: 28px; color: var(--ink-secondary); }
+.sidebar .MuiListItemIcon-root svg { font-size: 18px; }
+.sidebar .MuiListItemText-primary { font-size: .875rem; font-weight: 400; }
+.sidebar .MuiListItemButton-root.Mui-selected .MuiListItemText-primary { font-weight: 500; }
+.sidebar-foot { display: grid; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--hairline); }
+.sidebar-foot .MuiButton-root { justify-content: flex-start; margin-inline: -8px; color: var(--ink-secondary); }
+.sidebar > .MuiButton-text { justify-content: flex-start; padding-inline: 10px; margin-inline: 0; color: var(--ink-secondary); }
+.sidebar > .MuiButton-text .MuiButton-startIcon { margin-right: 12px; }
+.sidebar > .MuiButton-text:hover { color: var(--ink); }
+
+/* Page frame */
+.page-container { width: 100%; max-width: 1400px; margin: 0 auto; padding: 32px clamp(20px, 4vw, 48px) 56px; }
+.page-heading { margin-bottom: 24px; }
+.page-heading p { margin-top: 8px; max-width: 64ch; }
+.page-heading h1 { margin: 0; }
+
+/* Overview */
+.metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.metric-card { display: grid; align-content: start; gap: 4px; padding: 16px; }
+.metric-label { font-size: .75rem; color: var(--ink-secondary); }
+.metric-value { font-size: 1.875rem; font-weight: 500; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.metric-note { font-size: .6875rem; color: var(--ink-secondary); }
+
+.hero-card { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: center; gap: 32px; padding: 28px; background: var(--panel) !important; }
+.hero-copy h2 { margin: 0; font-size: 1.5rem; font-weight: 500; line-height: 1.25; letter-spacing: -.015em; max-width: 34ch; }
+.hero-copy p { margin: 12px 0 0; max-width: 56ch; color: var(--ink-secondary); font-size: .875rem; line-height: 1.55; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.hero-ledger { display: grid; align-content: start; border: 1px solid var(--hairline); border-radius: 10px; overflow: hidden; }
+.ledger-row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--hairline); }
+.ledger-row:last-child { border-bottom: 0; }
+.ledger-key { font-size: .8125rem; color: var(--ink-secondary); }
+.ledger-value { font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.overview-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
+.summary-card, .content-card { padding: clamp(16px, 2vw, 24px); }
+.summary-head { display: flex; align-items: center; gap: 8px; }
+.summary-head h6 { flex: 1; margin: 0; }
+.summary-count { font-size: .75rem; color: var(--ink-secondary); align-self: center; }
+.summary-rows { margin: 16px 0; }
+.summary-card { display: flex; flex-direction: column; }
+.summary-rows { flex: 1 1 auto; }
+.summary-card > .MuiButton-root { align-self: flex-start; margin-inline: -8px; color: var(--ink-secondary); }
+.summary-rows { margin: 16px 0 20px; border-top: 1px solid var(--hairline); }
+.summary-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hairline); }
+.summary-row-title { font-size: .875rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary-row-meta { font-size: .6875rem; color: var(--ink-secondary); }
+
+/* Status: a semantic dot plus a quiet label, never a coloured pill. */
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; color: var(--ink-secondary); white-space: nowrap; }
+.status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: 0 0 6px; }
+.status--ready { color: var(--ok); }
+.status--failed { color: var(--bad); }
+.status--review { color: var(--warn); }
+.status--busy { color: var(--ink-secondary); }
+
+/* Source rows: catalog cards with the tabular source stamp and the hairline tick.
+   MuiPaper ships `transition: box-shadow 200ms`, so the row needs to out-specify it. */
+.source-row.MuiPaper-root { transition: background-color var(--duration-hover) var(--ease-spring-hover), border-color var(--duration-hover) var(--ease-spring-hover); }
+.source-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-left: 2px solid transparent; cursor: pointer; }
+.source-row.selected { border-left-color: var(--accent); background: var(--surface-sunken); }
+.source-row.static { cursor: default; }
+.source-row.static:hover { background: transparent; }
+.source-icon { flex: 0 0 20px; display: grid; place-items: center; color: var(--ink-secondary); }
+.source-icon svg { font-size: 18px; }
+.source-title { font-size: .875rem; font-weight: 500; }
+.source-url { font-size: .6875rem; color: var(--ink-secondary); }
+.source-meta { display: grid; justify-items: end; gap: 2px; min-width: 112px; text-align: right; font-size: .6875rem; color: var(--ink-secondary); }
+.source-meta .status { font-family: var(--font-sans, inherit); }
+
+.empty-state { display: grid; justify-items: center; gap: 8px; padding: 48px 20px; text-align: center; }
+.empty-icon { display: grid; place-items: center; color: var(--ink-secondary); }
+.empty-icon svg { font-size: 24px; }
+
+.dropzone { display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 152px; padding: 24px; border: 1px dashed var(--hairline-strong); border-radius: 12px; background: var(--surface-sunken); text-align: center; transition: border-color var(--duration-hover) var(--ease-spring-hover), background-color var(--duration-hover) var(--ease-spring-hover); }
+.dropzone.dragging { border-color: var(--ink); background: var(--surface-raised); }
+.dropzone .MuiSvgIcon-root { color: var(--ink-secondary); font-size: 24px; }
+.dropzone-title { font-size: .875rem; font-weight: 500; }
+.dropzone-hint { font-size: .6875rem; color: var(--ink-secondary); }
+
+.mobile-cards { display: none !important; }
+.mobile-source-card { padding: 12px; }
+.markdown-preview, .raw-preview { max-height: min(58vh, 720px); overflow: auto; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-sunken); }
+.markdown-preview { padding: 20px 24px; line-height: 1.65; overflow-wrap: anywhere; }
+.markdown-preview > :first-child { margin-top: 0; }
+.markdown-preview > :last-child { margin-bottom: 0; }
+.markdown-preview pre { overflow: auto; padding: 12px; border-radius: 8px; background: var(--surface-raised); font-variant-numeric: tabular-nums; }
+.markdown-preview table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.markdown-preview th, .markdown-preview td { padding: 6px 10px; border: 1px solid var(--hairline); }
+.markdown-preview a, .preview-dialog a { transition: color var(--duration-hover) var(--ease-spring-hover); }
+.markdown-preview a:hover, .preview-dialog a:hover { color: var(--ink); }
+.raw-preview { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; line-height: 1.6; }
+
+/* Preview dialog: one scrollbar, inside the scraped text. The dialog itself is a fixed-height
+   column, so the body never grows a second scroll track around the preview. */
+.preview-dialog { display: flex; flex-direction: column; height: min(86vh, 900px); }
+.preview-dialog .MuiDialogTitle-root,
+.preview-dialog .MuiDialogActions-root { flex: 0 0 auto; }
+.preview-dialog-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.preview-dialog-stack { flex: 1 1 auto; min-height: 0; }
+.preview-dialog .markdown-preview,
+.preview-dialog .raw-preview { flex: 1 1 auto; min-height: 0; max-height: none; }
+@media (max-width: 600px) {
+  .preview-dialog { height: 100%; max-height: none; }
+}
+
+/* Compact controls: the search, the three page-selection actions and the header actions
+   (Rediscover, remove) all share one 32px height so the card reads as a single toolbar. */
+.toolbar-row .MuiTextField-root { flex: 1 1 220px; min-width: 180px; }
+:is(.toolbar-row, .review-actions, .row-actions) .MuiButton-root { height: 32px; min-height: 32px; padding-inline: 12px; font-size: .8125rem; }
+:is(.toolbar-row, .review-actions, .row-actions) .MuiButton-startIcon { margin-right: 6px; margin-left: 0; }
+:is(.toolbar-row, .review-actions, .row-actions) .MuiButton-startIcon > *:nth-of-type(1) { font-size: 16px; }
+:is(.toolbar-row, .review-actions, .row-actions) .MuiButton-startIcon .MuiCircularProgress-root { width: 14px !important; height: 14px !important; }
+.toolbar-row .MuiOutlinedInput-root { height: 32px; }
+.toolbar-row .MuiOutlinedInput-input { padding: 0 8px; font-size: .8125rem; }
+.toolbar-row .MuiInputAdornment-root { margin-right: 4px; }
+.toolbar-row .MuiInputAdornment-root .MuiSvgIcon-root { font-size: 16px; }
+.row-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.review-actions .MuiIconButton-root { width: 32px; height: 32px; border-radius: 8px; }
+.review-actions .MuiIconButton-root .MuiSvgIcon-root { font-size: 18px; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.notice .MuiAlert-root { flex: 1 1 420px; max-width: none; }
+
+@media (hover: hover) and (pointer: fine) {
+  .MuiButton-text:hover:not(:disabled) { background-color: transparent; }
+  .dropzone:not(.dragging):hover { border-color: var(--ink-secondary); background: var(--surface-raised); }
+  .source-row:hover { background: var(--surface-raised); }
+  .summary-card .MuiButton-root:hover { color: var(--ink); }
+}
+
+/* Press feedback fires everywhere, touch included. Rows and the dropzone get a barely-there
+   spring press; anything bigger would wobble the text inside them. */
+.source-row { transition: transform var(--duration-release) var(--ease-spring), background-color var(--duration-hover) var(--ease-spring-hover), border-color var(--duration-hover) var(--ease-spring-hover); }
+.source-row:active { transform: scale(0.996); background: var(--surface-raised); transition: transform var(--duration-press) var(--ease-spring-soft), background-color var(--duration-hover) var(--ease-spring-hover); }
+.source-row.static:active { transform: none; background: transparent; }
+.dropzone:active { background: var(--surface-raised); }
+
+@media (max-width: 900px) {
+  .login-screen { grid-template-columns: 1fr; }
+  .login-rail { gap: 32px; padding: 24px; }
+  .login-rail-foot { gap: 24px; }
+  .login-screen .login-rail-title { max-width: 30ch; font-size: 1.5rem; }
+  .login-rail-sources { display: none; }
+  .login-form-pane { align-content: start; padding: 24px 24px 56px; }
+  .page-container { padding-top: 24px; }
+  .metric-grid { grid-template-columns: 1fr; }
+  .hero-card { grid-template-columns: 1fr; gap: 24px; }
+  .overview-columns { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 680px) {
+  .login-rail { padding: 20px; }
+  .login-rail-description { font-size: .875rem; }
+  .login-form-pane { padding: 24px 16px 48px; }
+  .login-screen .login-card { padding: 24px; border-radius: 12px; }
+  .page-container { padding: 20px 16px 40px; }
+  .page-heading { margin-bottom: 20px; }
+  .page-heading h1 { font-size: 1.5rem; }
+  .source-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 12px; }
+  .source-row .source-icon { grid-column: 1; grid-row: 1; }
+  .source-row .source-meta { grid-column: 2 / 4; grid-row: 2; min-width: 0; text-align: left; }
+  .source-row .row-actions { grid-column: 2 / 4; grid-row: 3; flex-wrap: wrap; margin-top: 8px; }
+  .desktop-table { display: none; }
+  .mobile-cards { display: flex !important; }
+  .content-card { padding: 16px; }
+  .hero-card { padding: 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+  /* Keep colour and opacity changes, which aid comprehension; drop all movement. */
+  .MuiButton-root, .MuiIconButton-root, .MuiListItemButton-root, .MuiCheckbox-root, .source-row, .dropzone, .summary-card, .metric-card {
+    transition-property: background-color, border-color, color, opacity !important;
+    transition-duration: var(--duration-hover) !important;
+    transform: none !important;
+  }
+  .MuiButton-root:active, .MuiIconButton-root:active, .MuiCheckbox-root:active { transform: none !important; }
+}
