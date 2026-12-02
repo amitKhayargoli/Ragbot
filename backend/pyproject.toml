@@ -5,18 +5,13 @@ description = "Ragbot API and worker"
 requires-python = ">=3.11"
 dependencies = [
   "alembic>=1.16,<2",
+  "argon2-cffi>=25.1,<26",
   "asyncpg>=0.30,<1",
   "fastapi>=0.116,<1",
   "httpx>=0.28,<1",
-  "opentelemetry-api>=1.36,<2",
-  "opentelemetry-instrumentation-fastapi>=0.57b0,<1",
-  "opentelemetry-sdk>=1.36,<2",
-  "prometheus-client>=0.22,<1",
   "pydantic-settings>=2.10,<3",
-  "pyjwt>=2.10,<3",
+  "pgvector>=0.4,<1",
   "sqlalchemy[asyncio]>=2.0,<3",
-  "taskiq>=0.11,<1",
-  "taskiq-redis>=1.0,<2",
   "uvicorn[standard]>=0.35,<1",
 ]
 
