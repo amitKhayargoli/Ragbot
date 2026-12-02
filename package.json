@@ -5,8 +5,7 @@
   "workspaces": [
     "apps/dashboard",
     "apps/chat-widget",
-    "sdks/web",
-    "packages/bridge-protocol"
+    "sdks/web"
   ],
   "scripts": {
     "dev:dashboard": "npm run dev --workspace @ragbot/dashboard",
