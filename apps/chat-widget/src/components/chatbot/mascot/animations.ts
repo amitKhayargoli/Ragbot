@@ -8,7 +8,9 @@ export type BotState =
   | 'sleeping'
   | 'error';
 
-export type BotFrame = readonly [index: number, duration: number];
+export type BotDuration = number | readonly [minimum: number, maximum: number];
+
+export type BotFrame = readonly [index: number, duration: BotDuration];
 
 export type BotAnimation = {
   frames: readonly BotFrame[];
@@ -18,9 +20,26 @@ export type BotAnimation = {
 
 export const BOT_FRAME_COUNT = 6;
 
+export function durationBounds(duration: BotDuration): readonly [minimum: number, maximum: number] {
+  return typeof duration === 'number' ? [duration, duration] : duration;
+}
+
+export function resolveFrameDuration(duration: BotDuration, random = Math.random): number {
+  const [minimum, maximum] = durationBounds(duration);
+  return Math.round(minimum + (maximum - minimum) * random());
+}
+
+export function nextFrameDeadline(deadline: number, duration: number, now: number): number {
+  return (now - deadline > duration ? now : deadline) + duration;
+}
+
+export function getAnimationDuration(state: BotState): number {
+  return animations[state].frames.reduce((total, [, duration]) => total + durationBounds(duration)[1], 0);
+}
+
 export const animations: Record<BotState, BotAnimation> = {
   idle: {
-    frames: [[0, 2600], [4, 90], [5, 130], [2, 420], [0, 1700]],
+    frames: [[0, [2400, 5200]], [4, 90], [5, 110], [0, 120]],
     loop: true,
     reducedFrame: 0,
   },
@@ -30,7 +49,7 @@ export const animations: Record<BotState, BotAnimation> = {
     reducedFrame: 1,
   },
   listening: {
-    frames: [[0, 2000], [4, 100], [5, 1300]],
+    frames: [[0, [1600, 2800]], [4, 90], [5, 110], [0, 120]],
     loop: true,
     reducedFrame: 0,
   },

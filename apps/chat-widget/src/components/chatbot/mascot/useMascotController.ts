@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { getAnimationDuration } from './animations';
 import { mascotStatus, resolveMascotState, type ChatPhase, type DecorativeReaction } from './mascotState';
 
-const ONE_SHOT_DURATION_MS = 1300;
 const HOVER_COOLDOWN_MS = 5000;
 
 type MascotControllerOptions = {
@@ -35,7 +35,7 @@ export function useMascotController({
     reactionTimer.current = window.setTimeout(() => {
       setReaction(null);
       reactionTimer.current = undefined;
-    }, ONE_SHOT_DURATION_MS);
+    }, getAnimationDuration(next));
   }, [clearReactionTimer]);
 
   const greet = useCallback(() => {

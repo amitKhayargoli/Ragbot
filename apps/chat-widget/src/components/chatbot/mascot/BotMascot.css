@@ -21,6 +21,17 @@
   animation: cbm-float 4.2s ease-in-out infinite;
 }
 
+.cbm-reaction {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+}
+
+.cbm-reaction[data-reacting='true'] {
+  will-change: transform;
+}
+
 .cbm-art {
   position: relative;
   top: 50%;
@@ -54,17 +65,17 @@
   background: radial-gradient(circle at 50% 42%, #ffffff 0%, #eee8ff 66%, #dfd4f8 100%);
 }
 
-.cbm-motion[data-state='greeting'],
-.cbm-motion[data-state='success'] {
-  animation: cbm-bounce 1.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+.cbm-reaction[data-state='greeting'],
+.cbm-reaction[data-state='success'] {
+  animation: cbm-bounce var(--cbm-reaction-duration) cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.cbm-motion[data-state='thinking'] {
+.cbm-reaction[data-state='thinking'] {
   animation: cbm-think 3s ease-in-out infinite;
 }
 
-.cbm-motion[data-state='responding'] {
-  animation-duration: 2.7s;
+.cbm-reaction[data-state='responding'] {
+  animation: cbm-respond 2.7s ease-in-out infinite;
 }
 
 .cbm-motion[data-state='sleeping'] {
@@ -75,13 +86,14 @@
   animation: none;
 }
 
-.cbm-motion[data-paused='true'] {
+.cbm-motion[data-paused='true'],
+.cbm-motion[data-paused='true'] .cbm-reaction {
   animation-play-state: paused;
 }
 
 @keyframes cbm-float {
-  0%, 100% { transform: translateY(0) rotate(-0.7deg); }
-  50% { transform: translateY(-2.5%) rotate(0.7deg); }
+  0%, 100% { transform: translateY(0) rotate(-0.55deg) scale(1); }
+  50% { transform: translateY(-2.2%) rotate(0.55deg) scale(1.008); }
 }
 
 @keyframes cbm-bounce {
@@ -92,11 +104,18 @@
 
 @keyframes cbm-think {
   0%, 100% { transform: translateY(0) rotate(0); }
-  50% { transform: translateY(-1.5%) rotate(3deg); }
+  50% { transform: translateY(-1.2%) rotate(2.4deg); }
+}
+
+@keyframes cbm-respond {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  33% { transform: translateY(-1.4%) rotate(-0.8deg); }
+  66% { transform: translateY(-0.6%) rotate(0.8deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cbm-motion {
+  .cbm-motion,
+  .cbm-reaction {
     animation: none !important;
     transform: none !important;
   }

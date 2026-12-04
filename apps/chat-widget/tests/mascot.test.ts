@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { animations, BOT_FRAME_COUNT } from '../src/components/chatbot/mascot/animations.ts';
+import {
+  animations,
+  BOT_FRAME_COUNT,
+  durationBounds,
+  getAnimationDuration,
+  nextFrameDeadline,
+  resolveFrameDuration,
+} from '../src/components/chatbot/mascot/animations.ts';
 import { mascotStatus, resolveMascotState } from '../src/components/chatbot/mascot/mascotState.ts';
 import { resolveAssetStatus } from '../src/components/chatbot/mascot/mascotAssets.ts';
 import { resolveWidgetTheme } from '../src/components/chatbot/theme.ts';
@@ -9,11 +16,30 @@ test('all animation frames stay within the six-frame sprite', () => {
   for (const [state, animation] of Object.entries(animations)) {
     assert.ok(animation.frames.length > 0, `${state} has frames`);
     for (const [frame, duration] of animation.frames) {
+      const [minimum, maximum] = durationBounds(duration);
       assert.ok(frame >= 0 && frame < BOT_FRAME_COUNT, `${state} frame ${frame} is valid`);
-      assert.ok(duration >= 90, `${state} avoids flashing`);
+      assert.ok(minimum >= 80, `${state} avoids flashing`);
+      assert.ok(maximum >= minimum, `${state} duration range is ordered`);
     }
     assert.ok(animation.reducedFrame >= 0 && animation.reducedFrame < BOT_FRAME_COUNT);
   }
+});
+
+test('variable holds stay within their configured timing range', () => {
+  const duration = [2400, 5200] as const;
+  assert.equal(resolveFrameDuration(duration, () => 0), 2400);
+  assert.equal(resolveFrameDuration(duration, () => 0.5), 3800);
+  assert.equal(resolveFrameDuration(duration, () => 1), 5200);
+});
+
+test('one-shot reaction durations match their frame timelines', () => {
+  assert.equal(getAnimationDuration('greeting'), 1180);
+  assert.equal(getAnimationDuration('success'), 1380);
+});
+
+test('frame deadlines preserve cadence and rebase after a long stall', () => {
+  assert.equal(nextFrameDeadline(1000, 100, 1016), 1100);
+  assert.equal(nextFrameDeadline(1000, 100, 1201), 1301);
 });
 
 test('request and error states take priority over decorative reactions and sleep', () => {

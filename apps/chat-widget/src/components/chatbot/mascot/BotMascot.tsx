@@ -4,7 +4,7 @@ import darkIdleUrl from '../assets/bot-idle.webp';
 import lightSpriteUrl from '../assets/bot-sprites-light.webp';
 import lightIdleUrl from '../assets/bot-idle-light.webp';
 import type { ResolvedWidgetTheme } from '../theme';
-import { BOT_FRAME_COUNT, type BotState } from './animations';
+import { BOT_FRAME_COUNT, getAnimationDuration, type BotState } from './animations';
 import { resolveAssetStatus, type MascotAssetStatus } from './mascotAssets';
 import { useBotAnimation } from './useBotAnimation';
 import './BotMascot.css';
@@ -101,6 +101,7 @@ export function BotMascot({
   const style = {
     '--cbm-width': `${size}px`,
     '--cbm-ratio': isPortrait ? '414 / 623' : '1 / 1',
+    '--cbm-reaction-duration': `${getAnimationDuration(state)}ms`,
   };
   const position = `${(frame / (BOT_FRAME_COUNT - 1)) * 100}% center`;
   const paused = !active || !documentVisible || !inViewport;
@@ -115,18 +116,24 @@ export function BotMascot({
       style={style}
     >
       <span className="cbm-motion" data-state={state} data-paused={paused}>
-        {assetStatus === 'failed' ? (
-          <span className="cbm-fallback-icon">✦</span>
-        ) : (
-          <span
-            className="cbm-art"
-            style={{
-              backgroundImage: `url("${assetStatus === 'sprite' ? urls.sprite : urls.idle}")`,
-              backgroundPosition: assetStatus === 'sprite' ? position : 'center',
-              backgroundSize: assetStatus === 'sprite' ? '600% 100%' : '100% 100%',
-            }}
-          />
-        )}
+        <span
+          className="cbm-reaction"
+          data-state={state}
+          data-reacting={state === 'greeting' || state === 'success' || state === 'thinking' || state === 'responding'}
+        >
+          {assetStatus === 'failed' ? (
+            <span className="cbm-fallback-icon">✦</span>
+          ) : (
+            <span
+              className="cbm-art"
+              style={{
+                backgroundImage: `url("${assetStatus === 'sprite' ? urls.sprite : urls.idle}")`,
+                backgroundPosition: assetStatus === 'sprite' ? position : 'center',
+                backgroundSize: assetStatus === 'sprite' ? '600% 100%' : '100% 100%',
+              }}
+            />
+          )}
+        </span>
       </span>
     </span>
   );
