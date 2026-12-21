@@ -1,10 +1,10 @@
 import os
 import uuid
 
-import asyncpg
 import httpx
 import pytest
 
+from mysql_helpers import APP_DATABASE_URL, owner_execute
 from ragbot.auth_routes import require_dashboard_user
 from ragbot.main import create_app
 from ragbot.settings import get_settings
@@ -14,22 +14,7 @@ pytestmark = pytest.mark.skipif(
     reason="Set RUN_DB_TESTS=1 with the Compose database running.",
 )
 
-OWNER_URL = os.getenv(
-    "TEST_OWNER_DATABASE_URL",
-    "postgresql://ragbot_owner:ragbot_owner@127.0.0.1:15432/ragbot",
-)
-APP_URL = os.getenv(
-    "TEST_APP_DATABASE_URL",
-    "postgresql+asyncpg://ragbot_app:ragbot_app@127.0.0.1:15432/ragbot",
-)
-
-
-async def _owner_execute(statement: str, *arguments: object) -> str:
-    connection = await asyncpg.connect(OWNER_URL)
-    try:
-        return await connection.execute(statement, *arguments)
-    finally:
-        await connection.close()
+APP_URL = APP_DATABASE_URL
 
 
 @pytest.mark.asyncio
@@ -79,6 +64,7 @@ async def test_single_knowledge_base_chatbot_and_deployment(
                 json={
                     "knowledge_base_id": knowledge_ids[1],
                     "configuration": {
+                        "theme": "dark",
                         "system_prompt": "Answer product questions using supplied knowledge.",
                         "welcome_message": "Ask about a product.",
                         "fallback_message": "I do not know from the product documentation.",
@@ -89,6 +75,7 @@ async def test_single_knowledge_base_chatbot_and_deployment(
             )
             assert updated.status_code == 200
             assert updated.json()["knowledge_base_id"] == knowledge_ids[1]
+            assert updated.json()["configuration"]["theme"] == "dark"
 
             deployment = await client.post(
                 "/api/v1/deployments",
@@ -113,10 +100,10 @@ async def test_single_knowledge_base_chatbot_and_deployment(
             assert response.status_code == 200
     finally:
         if chatbot_id is not None:
-            await _owner_execute("DELETE FROM chatbots WHERE id=$1", uuid.UUID(chatbot_id))
+            await owner_execute("DELETE FROM chatbots WHERE id=%s", uuid.UUID(chatbot_id))
         for knowledge_id in knowledge_ids:
-            await _owner_execute(
-                "DELETE FROM knowledge_bases WHERE id=$1",
+            await owner_execute(
+                "DELETE FROM knowledge_bases WHERE id=%s",
                 uuid.UUID(knowledge_id),
             )
         get_settings.cache_clear()

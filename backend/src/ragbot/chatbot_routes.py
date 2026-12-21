@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ragbot.dependencies import database_session
 from ragbot.models import Chatbot, Deployment, KnowledgeBase
+from ragbot.prompt import DEFAULT_FALLBACK_MESSAGE, normalize_fallback_message
 
 router = APIRouter(prefix="/api/v1", tags=["chatbots"])
 Database = Annotated[AsyncSession, Depends(database_session)]
@@ -20,15 +21,21 @@ Database = Annotated[AsyncSession, Depends(database_session)]
 class ChatbotConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    theme: Literal["light", "dark"] = "light"
     system_prompt: Annotated[str, Field(min_length=1, max_length=12_000)] = (
         "Answer using only the supplied knowledge. Cite sources and say when the answer is unknown."
     )
-    welcome_message: Annotated[str, Field(max_length=2_000)] = "How can I help?"
+    welcome_message: Annotated[str, Field(max_length=2_000)] = "How can we help?"
     fallback_message: Annotated[str, Field(min_length=1, max_length=2_000)] = (
-        "I could not find that in the available information."
+        DEFAULT_FALLBACK_MESSAGE
     )
     temperature: Annotated[float, Field(ge=0, le=2)] = 0.2
     max_output_tokens: Annotated[int, Field(ge=1, le=2_048)] = 512
+
+    @field_validator("fallback_message")
+    @classmethod
+    def normalize_old_fallback(cls, value: str) -> str:
+        return normalize_fallback_message(value)
 
 
 class ChatbotCreate(BaseModel):

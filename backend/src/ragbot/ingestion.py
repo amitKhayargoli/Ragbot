@@ -1,17 +1,18 @@
 import asyncio
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx
-from sqlalchemy import case, func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import case, func, or_, select, update
+from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from ragbot.chunking import TextChunk, chunk_markdown
+from ragbot.chunking import TextChunk, chunk_document, remove_navigation_link_lists
 from ragbot.database import create_engine_for_url, database_session_scope
-from ragbot.embeddings import JinaEmbeddingService
+from ragbot.embeddings import OllamaEmbeddingClient
 from ragbot.models import (
     ChunkEmbedding,
     Document,
@@ -23,9 +24,141 @@ from ragbot.models import (
     WebsiteSource,
     WebsiteSourcePage,
 )
+from ragbot.pdf_ingestion import extract_pdf
+from ragbot.query_embeddings import (
+    build_embedding_client,
+    load_active_embedding_set,
+    validate_active_embedding_set,
+)
 from ragbot.settings import get_settings
 from ragbot.storage import TextStorage
 from ragbot.website_ingestion import ScrapedPage, WebsiteIngestionService
+
+
+async def ingest_document(document_id: uuid.UUID) -> None:
+    """Extract, chunk and embed a dashboard document (pasted text or PDF)."""
+    settings = get_settings()
+    engine, factory = _factory(settings.database_url)
+    storage = TextStorage(settings)
+    try:
+        async with database_session_scope(factory) as session:
+            document = await session.get(Document, document_id)
+            if document is None:
+                return
+            version = await session.scalar(
+                select(DocumentVersion)
+                .where(DocumentVersion.document_id == document.id)
+                .order_by(DocumentVersion.version.desc())
+                .limit(1)
+            )
+            if version is None:
+                raise RuntimeError("Document version is missing.")
+            knowledge_base_id = document.knowledge_base_id
+            document_kind = document.kind
+            version_id = version.id
+            storage_key = version.storage_key
+            original_key = version.original_key
+
+        await storage.ensure_ready()
+        warning: str | None = None
+        page_count: int | None = version.page_count
+        if document_kind == "pdf":
+            if not original_key:
+                raise RuntimeError("The original PDF file is missing.")
+            pdf_bytes = await storage.get_bytes(original_key)
+            extraction = await asyncio.to_thread(
+                extract_pdf,
+                pdf_bytes,
+                max_pages=settings.pdf_max_pages,
+                min_page_chars=settings.pdf_min_page_chars,
+            )
+            markdown = extraction.to_markdown()
+            await storage.put_markdown(storage_key, markdown)
+            page_count = extraction.page_count
+            warning = extraction.warning()
+        else:
+            markdown = await storage.get_text(storage_key)
+        chunks = chunk_document(markdown)
+        if not chunks:
+            raise RuntimeError("The document produced no text chunks.")
+        async with database_session_scope(factory) as session:
+            active_set = await load_active_embedding_set(session)
+        validate_active_embedding_set(active_set, settings)
+        async with httpx.AsyncClient(timeout=settings.ollama_embedding_timeout_seconds) as client:
+            embedding_client = build_embedding_client(client, active_set, settings)
+            result = await embedding_client.embed_documents([chunk.content for chunk in chunks])
+
+        async with database_session_scope(factory) as session:
+            document = await session.get(Document, document_id)
+            version = await session.get(DocumentVersion, version_id)
+            embedding_set = await session.get(EmbeddingSet, active_set.id)
+            knowledge_base = await session.get(KnowledgeBase, knowledge_base_id)
+            if (
+                document is None
+                or version is None
+                or embedding_set is None
+                or knowledge_base is None
+            ):
+                raise RuntimeError("Document ingestion dependencies are missing.")
+            old_chunk_ids = select(DocumentChunk.id).where(DocumentChunk.document_id == document.id)
+            await session.execute(
+                update(ChunkEmbedding)
+                .where(ChunkEmbedding.chunk_id.in_(old_chunk_ids))
+                .values(is_active=False)
+            )
+            await session.execute(
+                update(DocumentChunk)
+                .where(DocumentChunk.document_id == document.id)
+                .values(is_active=False)
+            )
+            for index, (chunk, vector) in enumerate(zip(chunks, result.embeddings, strict=True)):
+                chunk_row = DocumentChunk(
+                    knowledge_base_id=knowledge_base.id,
+                    document_id=document.id,
+                    document_version_id=version.id,
+                    chunk_index=index,
+                    content=chunk.content,
+                    token_count=chunk.token_count,
+                    page_start=chunk.page_start,
+                    page_end=chunk.page_end,
+                    section_heading=chunk.section_heading,
+                    is_active=True,
+                )
+                session.add(chunk_row)
+                await session.flush()
+                session.add(
+                    ChunkEmbedding(
+                        chunk_id=chunk_row.id,
+                        knowledge_base_id=knowledge_base.id,
+                        embedding_set_id=embedding_set.id,
+                        embedding=vector,
+                        is_active=True,
+                    )
+                )
+            version.processing_status = "ready"
+            version.processed_at = datetime.now(UTC)
+            version.processing_error = warning
+            version.page_count = page_count
+            document.active_version_id = version.id
+            document.status = "ready"
+            knowledge_base.knowledge_version += 1
+    except Exception as exc:
+        async with database_session_scope(factory) as session:
+            document = await session.get(Document, document_id)
+            if document is not None:
+                document.status = "failed"
+                version = await session.scalar(
+                    select(DocumentVersion)
+                    .where(DocumentVersion.document_id == document.id)
+                    .order_by(DocumentVersion.version.desc())
+                    .limit(1)
+                )
+                if version is not None:
+                    version.processing_status = "failed"
+                    version.processing_error = str(exc)[:4000]
+        raise
+    finally:
+        await engine.dispose()
 
 
 @dataclass(frozen=True)
@@ -80,26 +213,84 @@ async def discover_run(run_id: uuid.UUID) -> None:
             base_url = source.base_url
             configuration = dict(source.configuration)
 
-        async with httpx.AsyncClient(timeout=settings.jina_embedding_timeout_seconds) as client:
+        await storage.ensure_ready()
+
+        async def save_page(page: ScrapedPage) -> None:
+            markdown = remove_navigation_link_lists(page.markdown)
+            unavailable = bool(
+                re.search(
+                    r"(?im)^Final URL:\s+https?://\S+/(?:404|not-found)(?:[/?#]|$)",
+                    markdown,
+                )
+            )
+            title = (
+                f"{page.url.rstrip('/').rsplit('/', 1)[-1].upper()} (unavailable)"
+                if unavailable
+                else page.title
+            )
+            content_hash = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
+            key = f"website-runs/{run_id}/{content_hash}.md"
+            await storage.put_markdown(key, markdown)
+            async with database_session_scope(factory) as session:
+                run = await session.get(WebsiteCrawlRun, run_id)
+                if run is None:
+                    raise RuntimeError("Crawl run not found.")
+                statement = insert(WebsiteSourcePage).values(
+                    website_source_id=run.website_source_id,
+                    canonical_url=page.url,
+                    title=title,
+                    selected=False,
+                    discovery_status="missing" if unavailable else "discovered",
+                    change_kind="missing" if unavailable else "new",
+                    snapshot_key=key,
+                    content_hash=content_hash,
+                    last_seen_run_id=run.id,
+                )
+                statement = statement.on_duplicate_key_update(
+                    title=title,
+                    discovery_status="missing" if unavailable else "discovered",
+                    change_kind="missing"
+                    if unavailable
+                    else case(
+                        (
+                            WebsiteSourcePage.content_hash == statement.inserted.content_hash,
+                            "unchanged",
+                        ),
+                        else_="changed",
+                    ),
+                    snapshot_key=key,
+                    content_hash=content_hash,
+                    last_seen_run_id=run.id,
+                    updated_at=func.now(),
+                )
+                await session.execute(statement)
+                if unavailable:
+                    run.failed_count += 1
+                else:
+                    run.page_count += 1
+
+        failed_pages = 0
+
+        async def save_page_error(_: str) -> None:
+            nonlocal failed_pages
+            failed_pages += 1
+
+        async with httpx.AsyncClient(timeout=settings.reader_timeout_seconds) as client:
             service = WebsiteIngestionService(
                 client,
                 jina_api_key=settings.jina_api_key,
                 jina_reader_base_url=settings.jina_reader_base_url,
             )
             async with asyncio.timeout(15 * 60):
-                pages = await service.crawl_rendered(
+                await service.crawl_rendered(
                     base_url,
                     page_limit=int(configuration.get("page_limit", 100)),
                     include_paths=str(configuration.get("include_paths", "")),
                     exclude_paths=str(configuration.get("exclude_paths", "")),
+                    on_page=save_page,
+                    on_page_error=save_page_error,
+                    extra_urls=list(configuration.get("extra_urls", [])),
                 )
-        await storage.ensure_ready()
-        snapshots: list[tuple[ScrapedPage, str, str]] = []
-        for page in pages:
-            content_hash = hashlib.sha256(page.markdown.encode("utf-8")).hexdigest()
-            key = f"website-runs/{run_id}/{content_hash}.md"
-            await storage.put_markdown(key, page.markdown)
-            snapshots.append((page, key, content_hash))
 
         async with database_session_scope(factory) as session:
             run = await session.get(WebsiteCrawlRun, run_id)
@@ -110,48 +301,23 @@ async def discover_run(run_id: uuid.UUID) -> None:
                 raise RuntimeError("Website source not found.")
             await session.execute(
                 update(WebsiteSourcePage)
-                .where(WebsiteSourcePage.website_source_id == source.id)
+                .where(
+                    WebsiteSourcePage.website_source_id == source.id,
+                    or_(
+                        WebsiteSourcePage.last_seen_run_id.is_(None),
+                        WebsiteSourcePage.last_seen_run_id != run.id,
+                    ),
+                )
                 .values(discovery_status="missing", change_kind="missing")
             )
-            for page, key, content_hash in snapshots:
-                statement = insert(WebsiteSourcePage).values(
-                    website_source_id=source.id,
-                    canonical_url=page.url,
-                    title=page.title,
-                    selected=False,
-                    discovery_status="discovered",
-                    change_kind="new",
-                    snapshot_key=key,
-                    content_hash=content_hash,
-                    last_seen_run_id=run.id,
-                )
-                statement = statement.on_conflict_do_update(
-                    index_elements=[
-                        "website_source_id",
-                        "canonical_url",
-                    ],
-                    set_={
-                        "title": page.title,
-                        "discovery_status": "discovered",
-                        "change_kind": case(
-                            (
-                                WebsiteSourcePage.content_hash == statement.excluded.content_hash,
-                                "unchanged",
-                            ),
-                            else_="changed",
-                        ),
-                        "snapshot_key": key,
-                        "content_hash": content_hash,
-                        "last_seen_run_id": run.id,
-                        "updated_at": func.now(),
-                    },
-                )
-                await session.execute(statement)
             source.status = "awaiting_selection"
+            source.last_crawl_at = datetime.now(UTC)
             source.selection_revision += 1
-            source.last_error = None
+            run.failed_count = failed_pages
+            source.last_error = (
+                f"{failed_pages} page(s) could not be extracted." if failed_pages else None
+            )
             run.status = "completed"
-            run.page_count = len(snapshots)
             run.completed_at = datetime.now(UTC)
     except Exception as exc:
         await _mark_failed(factory, run_id, str(exc))
@@ -162,22 +328,16 @@ async def discover_run(run_id: uuid.UUID) -> None:
 
 async def _embed_page(
     storage: TextStorage,
-    embedding_service: JinaEmbeddingService,
+    embedding_client: OllamaEmbeddingClient,
     page: WebsiteSourcePage,
 ) -> EmbeddedPage:
     if not page.snapshot_key or not page.content_hash:
         raise RuntimeError(f"Selected page {page.id} has no successful snapshot.")
     markdown = await storage.get_text(page.snapshot_key)
-    chunks = chunk_markdown(markdown)
+    chunks = chunk_document(markdown)
     if not chunks:
         raise RuntimeError(f"Selected page {page.id} produced no text chunks.")
-    vectors: list[list[float]] = []
-    for start in range(0, len(chunks), 64):
-        batch = chunks[start : start + 64]
-        result = await embedding_service.embed(
-            [chunk.content for chunk in batch], task="retrieval.passage"
-        )
-        vectors.extend(result.embeddings)
+    result = await embedding_client.embed_documents([chunk.content for chunk in chunks])
     return EmbeddedPage(
         page.id,
         page.title,
@@ -186,7 +346,7 @@ async def _embed_page(
         page.content_hash,
         len(markdown.encode("utf-8")),
         chunks,
-        vectors,
+        result.embeddings,
     )
 
 
@@ -221,15 +381,12 @@ async def ingest_run(run_id: uuid.UUID) -> None:
             raise RuntimeError("No selected pages are available for ingestion.")
 
         await storage.ensure_ready()
-        async with httpx.AsyncClient(timeout=settings.jina_embedding_timeout_seconds) as client:
-            embedding_service = JinaEmbeddingService(
-                client,
-                api_key=settings.jina_api_key,
-                endpoint=settings.jina_embeddings_url,
-                model=settings.jina_embedding_model,
-                dimensions=settings.jina_embedding_dimensions,
-            )
-            embedded = [await _embed_page(storage, embedding_service, page) for page in pages]
+        async with database_session_scope(factory) as session:
+            active_set = await load_active_embedding_set(session)
+        validate_active_embedding_set(active_set, settings)
+        async with httpx.AsyncClient(timeout=settings.ollama_embedding_timeout_seconds) as client:
+            embedding_client = build_embedding_client(client, active_set, settings)
+            embedded = [await _embed_page(storage, embedding_client, page) for page in pages]
 
         async with database_session_scope(factory) as session:
             run = await session.scalar(
@@ -244,6 +401,15 @@ async def ingest_run(run_id: uuid.UUID) -> None:
             knowledge_base = await session.get(KnowledgeBase, knowledge_base_id)
             if source is None or embedding_set is None or knowledge_base is None:
                 raise RuntimeError("Ingestion dependencies are missing.")
+            if (
+                embedding_set.id != active_set.id
+                or embedding_set.provider != active_set.provider
+                or embedding_set.model != active_set.model
+                or embedding_set.dimension != active_set.dimension
+            ):
+                raise RuntimeError(
+                    "The active embedding set changed during ingestion. Run the ingestion again."
+                )
             changed = False
             selected_urls = {page.url for page in embedded}
             for page in embedded:
@@ -261,6 +427,7 @@ async def ingest_run(run_id: uuid.UUID) -> None:
                     document = Document(
                         knowledge_base_id=knowledge_base.id,
                         website_source_id=source.id,
+                        kind="website",
                         title=page.title,
                         source_url=page.url,
                         canonical_url=page.url,
@@ -306,6 +473,8 @@ async def ingest_run(run_id: uuid.UUID) -> None:
                         chunk_index=index,
                         content=chunk.content,
                         token_count=chunk.token_count,
+                        page_start=chunk.page_start,
+                        page_end=chunk.page_end,
                         section_heading=chunk.section_heading,
                         is_active=True,
                     )

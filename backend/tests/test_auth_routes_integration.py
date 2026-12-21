@@ -3,10 +3,10 @@ import os
 import uuid
 from datetime import timedelta
 
-import asyncpg
 import httpx
 import pytest
 
+from mysql_helpers import APP_DATABASE_URL, owner_execute, owner_fetchrow
 from ragbot.main import create_app
 from ragbot.passwords import hash_password
 from ragbot.settings import get_settings
@@ -16,30 +16,7 @@ pytestmark = pytest.mark.skipif(
     reason="Set RUN_DB_TESTS=1 with the Compose database running.",
 )
 
-OWNER_URL = os.getenv(
-    "TEST_OWNER_DATABASE_URL",
-    "postgresql://ragbot_owner:ragbot_owner@127.0.0.1:15432/ragbot",
-)
-APP_URL = os.getenv(
-    "TEST_APP_DATABASE_URL",
-    "postgresql+asyncpg://ragbot_app:ragbot_app@127.0.0.1:15432/ragbot",
-)
-
-
-async def _owner_execute(statement: str, *arguments: object) -> str:
-    connection = await asyncpg.connect(OWNER_URL)
-    try:
-        return await connection.execute(statement, *arguments)
-    finally:
-        await connection.close()
-
-
-async def _owner_fetchrow(statement: str, *arguments: object) -> asyncpg.Record | None:
-    connection = await asyncpg.connect(OWNER_URL)
-    try:
-        return await connection.fetchrow(statement, *arguments)
-    finally:
-        await connection.close()
+APP_URL = APP_DATABASE_URL
 
 
 @pytest.mark.asyncio
@@ -50,9 +27,9 @@ async def test_login_current_user_and_logout(monkeypatch: pytest.MonkeyPatch) ->
     get_settings.cache_clear()
 
     user_id = uuid.uuid4()
-    await _owner_execute(
+    await owner_execute(
         "INSERT INTO users (id, email, password_hash, full_name, status) "
-        "VALUES ($1, $2, $3, $4, 'active')",
+        "VALUES (%s, %s, %s, %s, 'active')",
         user_id,
         "owner@example.com",
         hash_password("a strong local password"),
@@ -112,9 +89,9 @@ async def test_login_current_user_and_logout(monkeypatch: pytest.MonkeyPatch) ->
             assert "Domain=" not in set_cookie
 
             token = client.cookies["ragbot_session"]
-            stored_session = await _owner_fetchrow(
+            stored_session = await owner_fetchrow(
                 "SELECT token_hash, created_at, expires_at, revoked_at "
-                "FROM user_sessions WHERE user_id=$1",
+                "FROM user_sessions WHERE user_id=%s",
                 user_id,
             )
             assert stored_session is not None
@@ -135,7 +112,7 @@ async def test_login_current_user_and_logout(monkeypatch: pytest.MonkeyPatch) ->
                 authenticated = await client.get(protected_path)
                 assert authenticated.status_code == 200
 
-            await _owner_execute("UPDATE users SET status='disabled' WHERE id=$1", user_id)
+            await owner_execute("UPDATE users SET status='disabled' WHERE id=%s", user_id)
 
             disabled_session = await client.get("/api/v1/auth/me")
             assert disabled_session.status_code == 401
@@ -163,12 +140,12 @@ async def test_login_current_user_and_logout(monkeypatch: pytest.MonkeyPatch) ->
             )
             assert after_logout.status_code == 401
 
-            stored_session = await _owner_fetchrow(
-                "SELECT revoked_at FROM user_sessions WHERE user_id=$1",
+            stored_session = await owner_fetchrow(
+                "SELECT revoked_at FROM user_sessions WHERE user_id=%s",
                 user_id,
             )
             assert stored_session is not None
             assert stored_session["revoked_at"] is not None
     finally:
-        await _owner_execute("DELETE FROM users WHERE id=$1", user_id)
+        await owner_execute("DELETE FROM users WHERE id=%s", user_id)
         get_settings.cache_clear()

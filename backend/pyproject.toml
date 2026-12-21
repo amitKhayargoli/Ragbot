@@ -6,13 +6,15 @@ requires-python = ">=3.11"
 dependencies = [
   "alembic>=1.16,<2",
   "argon2-cffi>=25.1,<26",
-  "asyncpg>=0.30,<1",
   "fastapi>=0.116,<1",
   "httpx>=0.28,<1",
   "pydantic-settings>=2.10,<3",
-  "pgvector>=0.4,<1",
   "sqlalchemy[asyncio]>=2.0,<3",
   "uvicorn[standard]>=0.35,<1",
+  "pypdf>=5,<7",
+  "python-multipart>=0.0.20,<1",
+  "asyncmy>=0.2.10,<1",
+  "cryptography>=42,<47",
 ]
 
 [dependency-groups]
@@ -21,6 +23,9 @@ dev = [
   "pytest>=8.4,<9",
   "pytest-asyncio>=1.1,<2",
   "ruff>=0.12,<1",
+]
+migration = [
+    "asyncpg>=0.30,<1",
 ]
 
 [build-system]
@@ -36,6 +41,9 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ragbot", "mysql_helpers"]
 
 [tool.mypy]
 python_version = "3.11"

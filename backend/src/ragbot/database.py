@@ -16,9 +16,15 @@ def create_engine(settings: Settings) -> AsyncEngine:
 
 
 def create_engine_for_url(url: str) -> AsyncEngine:
+    connect_args: dict[str, object] = {}
+    if url.startswith("mysql+asyncmy"):
+        # MySQL 9 defaults to caching_sha2_password; allow RSA key retrieval over loopback.
+        connect_args["allow_public_key_retrieval"] = True
     return create_async_engine(
         url,
         pool_pre_ping=True,
+        pool_recycle=3600,
+        connect_args=connect_args,
     )
 
 

@@ -37,6 +37,7 @@ async def test_openapi_exposes_lean_mvp_routes_only() -> None:
     assert "/api/v1/auth/logout" in paths
     assert "/api/v1/chatbots" in paths
     assert "/api/v1/deployments" in paths
+    assert "/api/v1/public/deployments/{public_key}/chat" in paths
     assert "/api/v1/knowledge-bases" in paths
     assert "/api/v1/knowledge-bases/{knowledge_base_id}/website-sources" in paths
     assert "/api/v1/website-sources/{source_id}/discoveries" in paths

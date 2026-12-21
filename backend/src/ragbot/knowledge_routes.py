@@ -1,9 +1,11 @@
+import hashlib
 import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -14,6 +16,7 @@ from ragbot.models import (
     ChunkEmbedding,
     Document,
     DocumentChunk,
+    DocumentVersion,
     KnowledgeBase,
     WebsiteCrawlRun,
     WebsiteSource,
@@ -21,7 +24,7 @@ from ragbot.models import (
 )
 from ragbot.settings import get_settings
 from ragbot.storage import TextStorage, get_text_storage
-from ragbot.website_ingestion import normalize_public_url
+from ragbot.website_ingestion import WebsiteIngestionError, normalize_public_url
 
 router = APIRouter(prefix="/api/v1", tags=["knowledge"])
 Database = Annotated[AsyncSession, Depends(database_session)]
@@ -43,10 +46,45 @@ class KnowledgeBaseResponse(BaseModel):
     knowledge_version: int
 
 
+class TextDocumentCreate(BaseModel):
+    title: Annotated[str, Field(min_length=1, max_length=200)]
+    content: Annotated[str, Field(min_length=20, max_length=20_000)]
+
+
+class TextDocumentResponse(BaseModel):
+    id: uuid.UUID
+    title: str
+    kind: str = "text"
+    file_name: str | None = None
+    content_bytes: int
+    page_count: int | None = None
+    status: str
+    updated_at: datetime
+    processing_error: str | None = None
+
+
+class DocumentPreviewResponse(BaseModel):
+    document_id: uuid.UUID
+    title: str
+    kind: str
+    file_name: str | None
+    status: str
+    markdown: str
+    content_bytes: int
+    page_count: int | None
+    updated_at: datetime
+    truncated: bool
+
+
 class WebsiteSourceConfiguration(BaseModel):
     page_limit: int
     include_paths: str
     exclude_paths: str
+    extra_urls: list[str] = Field(default_factory=list)
+
+
+class WebsiteExtraPage(BaseModel):
+    url: str
 
 
 class WebsiteSourceCreate(BaseModel):
@@ -214,6 +252,7 @@ async def _source_response(
             page_limit=int(configuration.get("page_limit", 100)),
             include_paths=str(configuration.get("include_paths", "")),
             exclude_paths=str(configuration.get("exclude_paths", "")),
+            extra_urls=list(configuration.get("extra_urls", [])),
         ),
         page_count=page_count or 0,
         selected_page_count=selected_page_count or 0,
@@ -246,6 +285,312 @@ async def create_knowledge_base(payload: KnowledgeBaseCreate, session: Database)
     session.add(knowledge_base)
     await session.flush()
     return knowledge_base
+
+
+def _text_document_response(
+    document: Document, version: DocumentVersion | None
+) -> TextDocumentResponse:
+    return TextDocumentResponse(
+        id=document.id,
+        title=document.title,
+        kind=document.kind,
+        file_name=document.file_name,
+        content_bytes=version.file_size if version else 0,
+        page_count=version.page_count if version else None,
+        status=document.status,
+        updated_at=document.updated_at,
+        processing_error=version.processing_error if version else None,
+    )
+
+
+@router.get(
+    "/knowledge-bases/{knowledge_base_id}/documents",
+    response_model=list[TextDocumentResponse],
+)
+async def list_text_documents(
+    knowledge_base_id: uuid.UUID, session: Database
+) -> list[TextDocumentResponse]:
+    if await session.get(KnowledgeBase, knowledge_base_id) is None:
+        raise HTTPException(status_code=404, detail="Knowledge base not found.")
+    documents = list(
+        (
+            await session.scalars(
+                select(Document)
+                .where(
+                    Document.knowledge_base_id == knowledge_base_id,
+                    Document.website_source_id.is_(None),
+                    Document.status != "deleted",
+                )
+                .order_by(Document.created_at.desc())
+            )
+        ).all()
+    )
+    responses: list[TextDocumentResponse] = []
+    for document in documents:
+        version = await session.scalar(
+            select(DocumentVersion)
+            .where(DocumentVersion.document_id == document.id)
+            .order_by(DocumentVersion.version.desc())
+            .limit(1)
+        )
+        responses.append(_text_document_response(document, version))
+    return responses
+
+
+@router.post(
+    "/knowledge-bases/{knowledge_base_id}/documents",
+    response_model=TextDocumentResponse,
+    status_code=202,
+)
+async def create_text_document(
+    knowledge_base_id: uuid.UUID,
+    payload: TextDocumentCreate,
+    session: Database,
+    storage: Storage,
+) -> TextDocumentResponse:
+    knowledge_base = await session.get(KnowledgeBase, knowledge_base_id)
+    if knowledge_base is None:
+        raise HTTPException(status_code=404, detail="Knowledge base not found.")
+    content = payload.content.strip()
+    title = payload.title.strip()
+    content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    document = Document(
+        knowledge_base_id=knowledge_base.id,
+        kind="text",
+        title=title,
+        status="processing",
+    )
+    session.add(document)
+    await session.flush()
+    storage_key = f"documents/{document.id}/{content_hash}.md"
+    await storage.put_markdown(storage_key, content)
+    version = DocumentVersion(
+        document_id=document.id,
+        version=1,
+        storage_key=storage_key,
+        file_hash=content_hash,
+        file_size=len(content.encode("utf-8")),
+        processing_status="queued",
+    )
+    session.add(version)
+    await session.flush()
+    return _text_document_response(document, version)
+
+
+def _pdf_title(file_name: str) -> str:
+    stem = file_name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    if stem.lower().endswith(".pdf"):
+        stem = stem[:-4]
+    stem = stem.strip() or "Document"
+    return stem[:200]
+
+
+@router.post(
+    "/knowledge-bases/{knowledge_base_id}/documents/pdf",
+    response_model=TextDocumentResponse,
+    status_code=202,
+)
+async def upload_pdf_document(
+    knowledge_base_id: uuid.UUID,
+    session: Database,
+    storage: Storage,
+    file: Annotated[UploadFile, File()],
+) -> TextDocumentResponse:
+    knowledge_base = await session.get(KnowledgeBase, knowledge_base_id)
+    if knowledge_base is None:
+        raise HTTPException(status_code=404, detail="Knowledge base not found.")
+    settings = get_settings()
+    data = await file.read(settings.pdf_max_bytes + 1)
+    file_name = (file.filename or "document.pdf").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    if not file_name.lower().endswith(".pdf") or not data.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_pdf", "message": "Only PDF files are supported."},
+        )
+    if len(data) > settings.pdf_max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "code": "pdf_too_large",
+                "message": "PDF files must be 20 MB or smaller.",
+            },
+        )
+    content_hash = hashlib.sha256(data).hexdigest()
+    duplicate = await session.scalar(
+        select(Document.id)
+        .join(DocumentVersion, DocumentVersion.document_id == Document.id)
+        .where(
+            Document.knowledge_base_id == knowledge_base.id,
+            Document.kind == "pdf",
+            Document.status != "deleted",
+            DocumentVersion.file_hash == content_hash,
+        )
+        .limit(1)
+    )
+    if duplicate is not None:
+        raise _conflict(
+            "duplicate_document",
+            "This PDF is already in the knowledge base.",
+        )
+    document = Document(
+        knowledge_base_id=knowledge_base.id,
+        kind="pdf",
+        title=_pdf_title(file_name),
+        file_name=file_name,
+        status="processing",
+    )
+    session.add(document)
+    await session.flush()
+    original_key = f"documents/{document.id}/{content_hash}.pdf"
+    storage_key = f"documents/{document.id}/{content_hash}.md"
+    await storage.put_bytes(original_key, data)
+    version = DocumentVersion(
+        document_id=document.id,
+        version=1,
+        storage_key=storage_key,
+        original_key=original_key,
+        file_hash=content_hash,
+        file_size=len(data),
+        processing_status="queued",
+    )
+    session.add(version)
+    await session.flush()
+    return _text_document_response(document, version)
+
+
+@router.post(
+    "/documents/{document_id}/reingest",
+    response_model=TextDocumentResponse,
+    status_code=202,
+)
+async def reingest_document(document_id: uuid.UUID, session: Database) -> TextDocumentResponse:
+    document = await session.scalar(
+        select(Document)
+        .where(
+            Document.id == document_id,
+            Document.website_source_id.is_(None),
+            Document.status != "deleted",
+        )
+        .with_for_update()
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    versions = list(
+        (
+            await session.scalars(
+                select(DocumentVersion)
+                .where(DocumentVersion.document_id == document.id)
+                .order_by(DocumentVersion.version.desc())
+            )
+        ).all()
+    )
+    if not versions:
+        raise HTTPException(status_code=404, detail="Document version not found.")
+    latest = versions[0]
+    if latest.processing_status in {"queued", "indexing"}:
+        raise _conflict(
+            "ingestion_in_progress",
+            "This document is already being processed.",
+        )
+    source = latest
+    if document.active_version_id is not None:
+        active = await session.get(DocumentVersion, document.active_version_id)
+        if active is not None:
+            source = active
+    version = DocumentVersion(
+        document_id=document.id,
+        version=latest.version + 1,
+        storage_key=source.storage_key,
+        original_key=source.original_key,
+        file_hash=source.file_hash,
+        file_size=source.file_size,
+        page_count=source.page_count,
+        processing_status="queued",
+    )
+    session.add(version)
+    document.status = "processing"
+    await session.flush()
+    await session.refresh(document)
+    return _text_document_response(document, version)
+
+
+@router.get("/documents/{document_id}/preview", response_model=DocumentPreviewResponse)
+async def get_document_preview(
+    document_id: uuid.UUID,
+    response: Response,
+    session: Database,
+    storage: Storage,
+) -> DocumentPreviewResponse:
+    document = await session.scalar(
+        select(Document).where(
+            Document.id == document_id,
+            Document.website_source_id.is_(None),
+            Document.status != "deleted",
+        )
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    version = (
+        await session.get(DocumentVersion, document.active_version_id)
+        if document.active_version_id is not None
+        else None
+    )
+    if version is None:
+        raise _conflict(
+            "preview_unavailable",
+            "The latest extracted content is not available for this document.",
+        )
+    try:
+        markdown, content_bytes, truncated = await storage.get_text_preview(
+            version.storage_key,
+            PREVIEW_MAX_BYTES,
+        )
+    except (OSError, UnicodeError) as exc:
+        logger.warning(
+            "Document preview storage read failed",
+            extra={"document_id": str(document.id)},
+            exc_info=exc,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "preview_storage_unavailable",
+                "message": "The extracted content could not be loaded. Try again shortly.",
+            },
+        ) from exc
+    response.headers["Cache-Control"] = "private, no-store"
+    return DocumentPreviewResponse(
+        document_id=document.id,
+        title=document.title,
+        kind=document.kind,
+        file_name=document.file_name,
+        status=document.status,
+        markdown=markdown,
+        content_bytes=content_bytes,
+        page_count=version.page_count,
+        updated_at=document.updated_at,
+        truncated=truncated,
+    )
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_text_document(document_id: uuid.UUID, session: Database) -> None:
+    document = await session.get(Document, document_id)
+    if document is None or document.website_source_id is not None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    document.status = "deleted"
+    chunk_ids = select(DocumentChunk.id).where(DocumentChunk.document_id == document.id)
+    await session.execute(
+        update(ChunkEmbedding).where(ChunkEmbedding.chunk_id.in_(chunk_ids)).values(is_active=False)
+    )
+    await session.execute(
+        update(DocumentChunk)
+        .where(DocumentChunk.document_id == document.id)
+        .values(is_active=False)
+    )
+    knowledge_base = await session.get(KnowledgeBase, document.knowledge_base_id)
+    if knowledge_base is not None:
+        knowledge_base.knowledge_version += 1
 
 
 @router.post(
@@ -325,14 +670,17 @@ async def list_website_sources(
 @router.get("/website-sources/{source_id}/pages", response_model=WebsitePagesResponse)
 async def list_website_pages(source_id: uuid.UUID, session: Database) -> WebsitePagesResponse:
     source = await _source(session, source_id)
+    run = await _latest_run(session, source.id)
+    statement = select(WebsiteSourcePage).where(WebsiteSourcePage.website_source_id == source.id)
+    if (
+        run is not None
+        and run.kind == "discovery"
+        and run.status in {"queued", "claimed", "processing"}
+    ):
+        statement = statement.where(WebsiteSourcePage.last_seen_run_id == run.id)
     pages = list(
         (
-            await session.scalars(
-                select(WebsiteSourcePage)
-                .where(WebsiteSourcePage.website_source_id == source.id)
-                .order_by(WebsiteSourcePage.canonical_url)
-                .limit(100)
-            )
+            await session.scalars(statement.order_by(WebsiteSourcePage.canonical_url).limit(100))
         ).all()
     )
     return WebsitePagesResponse(
@@ -478,6 +826,50 @@ async def create_discovery(source_id: uuid.UUID, session: Database) -> CrawlRunR
     source.status = "discovering"
     source.last_error = None
     return _run_response(run)
+
+
+@router.post(
+    "/website-sources/{source_id}/extra-pages",
+    response_model=WebsiteSourceResponse,
+    status_code=202,
+)
+async def add_extra_page(
+    source_id: uuid.UUID, payload: WebsiteExtraPage, session: Database
+) -> WebsiteSourceResponse:
+    _require_ingestion_enabled()
+    source = await session.scalar(
+        select(WebsiteSource)
+        .where(WebsiteSource.id == source_id, WebsiteSource.deleted_at.is_(None))
+        .with_for_update()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Website source not found.")
+    active = await _active_run(session, source.id)
+    if active is not None:
+        raise _conflict("active_run_exists", "A crawl is already active for this source.")
+    try:
+        url = normalize_public_url(payload.url)
+    except WebsiteIngestionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if (
+        urlsplit(url).netloc != urlsplit(source.base_url).netloc
+        or urlsplit(url).scheme != urlsplit(source.base_url).scheme
+    ):
+        raise HTTPException(status_code=422, detail="Page must belong to this website.")
+    configuration = dict(source.configuration)
+    extra_urls = list(configuration.get("extra_urls", []))
+    if url not in extra_urls:
+        if len(extra_urls) >= 20:
+            raise HTTPException(status_code=422, detail="Limit of 20 additional pages reached.")
+        extra_urls.append(url)
+    configuration["extra_urls"] = extra_urls
+    source.configuration = configuration
+    run = WebsiteCrawlRun(website_source_id=source.id, kind="discovery")
+    session.add(run)
+    await session.flush()
+    source.status = "discovering"
+    source.last_error = None
+    return await _source_response(session, source, latest_run=run)
 
 
 @router.post(

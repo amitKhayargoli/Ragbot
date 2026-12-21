@@ -34,6 +34,18 @@ class TextStorage:
         payload = await asyncio.to_thread(self._path(key).read_bytes)
         return payload.decode("utf-8")
 
+    async def put_bytes(self, key: str, content: bytes) -> None:
+        path = self._path(key)
+
+        def write() -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+        await asyncio.to_thread(write)
+
+    async def get_bytes(self, key: str) -> bytes:
+        return await asyncio.to_thread(self._path(key).read_bytes)
+
     async def get_text_preview(self, key: str, max_bytes: int) -> tuple[str, int, bool]:
         path = self._path(key)
 

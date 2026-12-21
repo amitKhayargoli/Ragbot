@@ -12,6 +12,45 @@ from xml.etree import ElementTree
 import httpx
 
 ResolveHost = Callable[[str], Awaitable[None]]
+_NON_HTML_EXTENSIONS = frozenset(
+    {
+        ".7z",
+        ".avi",
+        ".bmp",
+        ".css",
+        ".csv",
+        ".doc",
+        ".docx",
+        ".gif",
+        ".ico",
+        ".jpeg",
+        ".jpg",
+        ".js",
+        ".json",
+        ".m4a",
+        ".m4v",
+        ".mov",
+        ".mp3",
+        ".mp4",
+        ".mpeg",
+        ".pdf",
+        ".png",
+        ".ppt",
+        ".pptx",
+        ".rar",
+        ".svg",
+        ".tar",
+        ".wav",
+        ".webm",
+        ".webp",
+        ".woff",
+        ".woff2",
+        ".xls",
+        ".xlsx",
+        ".xml",
+        ".zip",
+    }
+)
 
 
 class WebsiteIngestionError(Exception):
@@ -115,6 +154,11 @@ def _matches_path(url: str, includes: list[str], excludes: list[str]) -> bool:
     return included and not any(fnmatch.fnmatch(path, pattern) for pattern in excludes)
 
 
+def _is_crawlable_document_url(url: str) -> bool:
+    path = urlsplit(url).path.lower()
+    return not any(path.endswith(extension) for extension in _NON_HTML_EXTENSIONS)
+
+
 def _patterns(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
@@ -173,8 +217,10 @@ class WebsiteIngestionService:
                 normalized = normalize_public_url(urljoin(base_url, candidate))
             except WebsiteIngestionError:
                 return
-            if _origin(normalized) != base_origin or not _matches_path(
-                normalized, includes, excludes
+            if (
+                _origin(normalized) != base_origin
+                or not _is_crawlable_document_url(normalized)
+                or not _matches_path(normalized, includes, excludes)
             ):
                 return
             if normalized not in found and len(found) < page_limit:
@@ -259,6 +305,9 @@ class WebsiteIngestionService:
         exclude_paths: str = "",
         max_depth: int = 4,
         max_total_bytes: int = 50 * 1024 * 1024,
+        on_page: Callable[[ScrapedPage], Awaitable[None]] | None = None,
+        on_page_error: Callable[[str], Awaitable[None]] | None = None,
+        extra_urls: list[str] | None = None,
     ) -> list[ScrapedPage]:
         base_url = await self._validate(value)
         base_origin = _origin(base_url)
@@ -273,7 +322,18 @@ class WebsiteIngestionService:
             )
         except WebsiteIngestionError:
             discovered = []
-        seed_urls = [base_url, *(page.url for page in discovered if page.url != base_url)]
+        explicit_urls = [
+            normalized
+            for normalized in [await self._validate(url) for url in extra_urls or []]
+            if _is_crawlable_document_url(normalized)
+        ]
+        if any(_origin(url) != base_origin for url in explicit_urls):
+            raise WebsiteIngestionError("Additional pages must belong to this website.")
+        seed_urls = [
+            base_url,
+            *(url for url in explicit_urls if url != base_url),
+            *(page.url for page in discovered if page.url != base_url),
+        ]
         pending: list[tuple[str, int]] = [(url, 0) for url in seed_urls]
         seen: set[str] = set()
         pages: list[ScrapedPage] = []
@@ -284,10 +344,19 @@ class WebsiteIngestionService:
         while pending and fetched_count < page_limit:
             current, depth = pending.pop(0)
             normalized = normalize_public_url(current)
-            if normalized in seen or _origin(normalized) != base_origin:
+            if (
+                normalized in seen
+                or _origin(normalized) != base_origin
+                or not _is_crawlable_document_url(normalized)
+            ):
                 continue
             seen.add(normalized)
-            markdown = await self.extract_markdown(normalized)
+            try:
+                markdown = await self.extract_markdown(normalized)
+            except WebsiteIngestionError:
+                if on_page_error is not None:
+                    await on_page_error(normalized)
+                continue
             fetched_count += 1
             page_bytes = len(markdown.encode("utf-8"))
             if page_bytes > 2 * 1024 * 1024:
@@ -298,7 +367,10 @@ class WebsiteIngestionService:
             title_match = re.search(r"(?m)^Title:\s*(.+)$", markdown)
             title = title_match.group(1).strip() if title_match else _title_from_url(normalized)
             if _matches_path(normalized, includes, excludes):
-                pages.append(ScrapedPage(title, normalized, markdown))
+                page = ScrapedPage(title, normalized, markdown)
+                pages.append(page)
+                if on_page is not None:
+                    await on_page(page)
             if depth >= max_depth:
                 continue
             for target in link_pattern.findall(markdown):
@@ -306,6 +378,10 @@ class WebsiteIngestionService:
                     candidate = normalize_public_url(urljoin(normalized, target.strip("<>")))
                 except WebsiteIngestionError:
                     continue
-                if _origin(candidate) == base_origin and candidate not in seen:
+                if (
+                    _origin(candidate) == base_origin
+                    and _is_crawlable_document_url(candidate)
+                    and candidate not in seen
+                ):
                     pending.append((candidate, depth + 1))
         return pages

@@ -1,7 +1,9 @@
+import asyncio
+
 import httpx
 import pytest
 
-from ragbot.website_ingestion import WebsiteIngestionError, WebsiteIngestionService
+from ragbot.website_ingestion import ScrapedPage, WebsiteIngestionError, WebsiteIngestionService
 
 
 async def allow_host(_: str) -> None:
@@ -125,6 +127,7 @@ async def test_rendered_crawl_recursively_discovers_same_origin_links() -> None:
                 text=(
                     "Title: Home\n# Home\n"
                     "[About](https://example.com/about) "
+                    "[Video](https://example.com/videos/demo.mp4) "
                     "[External](https://other.example/page)"
                 ),
             )
@@ -145,6 +148,124 @@ async def test_rendered_crawl_recursively_discovers_same_origin_links() -> None:
         ("Home", "https://example.com/"),
         ("About us", "https://example.com/about"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_rendered_crawl_includes_explicit_unlinked_page() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "r.jina.ai":
+            if str(request.url).endswith("https://example.com/stb"):
+                return httpx.Response(200, text="Title: STB\n# Set-top box")
+            return httpx.Response(200, text="Title: Login\n# Login")
+        if request.url.path == "/":
+            return httpx.Response(200, text="<html><title>Login</title></html>")
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = WebsiteIngestionService(
+            client,
+            jina_api_key="test-key",
+            jina_reader_base_url="https://r.jina.ai",
+            resolver=allow_host,
+        )
+        pages = await service.crawl_rendered(
+            "https://example.com",
+            page_limit=10,
+            extra_urls=["https://example.com/stb"],
+        )
+
+    assert [(page.title, page.url) for page in pages] == [
+        ("Login", "https://example.com/"),
+        ("STB", "https://example.com/stb"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rendered_crawl_reports_pages_before_the_crawl_finishes() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("https://example.com/"):
+            return httpx.Response(
+                200,
+                text="Title: Home\n[About](https://example.com/about)",
+            )
+        if str(request.url).endswith("https://example.com/about"):
+            return httpx.Response(200, text="Title: About us\n# About")
+        return httpx.Response(404)
+
+    second_started = asyncio.Event()
+    release_second = asyncio.Event()
+    observed: list[str] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = WebsiteIngestionService(
+            client,
+            jina_api_key="test-key",
+            jina_reader_base_url="https://r.jina.ai",
+            resolver=allow_host,
+        )
+        extract = service.extract_markdown
+
+        async def slow_extract(url: str) -> str:
+            if url.endswith("/about"):
+                second_started.set()
+                await release_second.wait()
+            return await extract(url)
+
+        service.extract_markdown = slow_extract
+
+        async def on_page(page: ScrapedPage) -> None:
+            observed.append(page.url)
+
+        task = asyncio.create_task(
+            service.crawl_rendered("https://example.com", page_limit=10, on_page=on_page)
+        )
+        await asyncio.wait_for(second_started.wait(), timeout=2)
+        assert observed == ["https://example.com/"]
+        assert not task.done()
+        release_second.set()
+        await task
+
+    assert observed == ["https://example.com/", "https://example.com/about"]
+
+
+@pytest.mark.asyncio
+async def test_rendered_crawl_keeps_pages_when_one_extraction_fails() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("https://example.com/"):
+            return httpx.Response(
+                200,
+                text=(
+                    "Title: Home\n"
+                    "[Good](https://example.com/good) "
+                    "[Broken](https://example.com/broken)"
+                ),
+            )
+        if str(request.url).endswith("https://example.com/good"):
+            return httpx.Response(200, text="Title: Good\n# Good")
+        return httpx.Response(502)
+
+    failures: list[str] = []
+
+    async def on_page_error(url: str) -> None:
+        failures.append(url)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = WebsiteIngestionService(
+            client,
+            jina_api_key="test-key",
+            jina_reader_base_url="https://r.jina.ai",
+            resolver=allow_host,
+        )
+        pages = await service.crawl_rendered(
+            "https://example.com",
+            page_limit=10,
+            on_page_error=on_page_error,
+        )
+
+    assert [page.url for page in pages] == [
+        "https://example.com/",
+        "https://example.com/good",
+    ]
+    assert failures == ["https://example.com/broken"]
 
 
 @pytest.mark.asyncio
