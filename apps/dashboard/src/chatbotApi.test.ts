@@ -6,6 +6,7 @@ import {
   defaultChatbotConfiguration,
   listChatbots,
   updateChatbot,
+  updateDeployment,
 } from './chatbotApi';
 
 const chatbotWire = {
@@ -105,6 +106,23 @@ describe('chatbot API', () => {
     expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].method).toBe('PATCH');
   });
 
+  it('sends a dark widget theme when configuring a chatbot', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      ...chatbotWire,
+      configuration: { ...chatbotWire.configuration, theme: 'dark' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const updated = await updateChatbot('bot-1', {
+      name: chatbotWire.name,
+      knowledgeBaseId: 'kb-1',
+      description: chatbotWire.description,
+      configuration: { ...defaultChatbotConfiguration, theme: 'dark' },
+    });
+    expect(updated.configuration.theme).toBe('dark');
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))
+      .configuration.theme).toBe('dark');
+  });
+
   it('surfaces a duplicate name conflict as a coded ApiError', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
       detail: { code: 'duplicate_chatbot_name', message: 'A chatbot with this name already exists.' },
@@ -134,5 +152,27 @@ describe('chatbot API', () => {
       chatbot_id: 'bot-1',
       allowed_origins: ['https://worldtvgo.com'],
     });
+  });
+
+  it('updates allowed origins on an existing deployment', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      ...deploymentWire,
+      allowed_origins: ['https://worldtvgo.com', 'https://chat.example.com'],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const deployment = await updateDeployment('dep-1', {
+      name: 'WorldTVGo widget',
+      allowedOrigins: ['https://worldtvgo.com', 'https://chat.example.com'],
+    });
+
+    expect(deployment.allowedOrigins).toContain('https://chat.example.com');
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/deployments/dep-1', expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: 'WorldTVGo widget',
+        allowed_origins: ['https://worldtvgo.com', 'https://chat.example.com'],
+      }),
+    }));
   });
 });

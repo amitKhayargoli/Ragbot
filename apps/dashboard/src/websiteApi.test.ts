@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createWebsiteSource, getWebsitePagePreview, ingestWebsiteSelection, listWebsitePages } from './websiteApi';
+import { createWebsiteSource, getDocumentPreview, getWebsitePagePreview, ingestWebsiteSelection, listWebsitePages, listTextDocuments, uploadPdfDocument } from './websiteApi';
 
 const run = {
   id: 'run-1',
@@ -135,5 +135,49 @@ describe('website ingestion API', () => {
       selectionRevision: 0,
       pages: [],
     });
+  });
+
+  it('uploads PDFs as multipart form data and maps PDF sources', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: 'doc-pdf-1', title: 'Guide', kind: 'pdf', file_name: 'Guide.pdf',
+      content_bytes: 2048, page_count: 3, status: 'processing',
+      updated_at: '2026-12-02T00:00:00Z', processing_error: null,
+    }), { status: 202, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const source = await uploadPdfDocument('kb-1', new File(['%PDF-1.4'], 'Guide.pdf', { type: 'application/pdf' }));
+
+    expect(source).toMatchObject({
+      id: 'doc-pdf-1', kind: 'pdf', title: 'Guide', fileName: 'Guide.pdf',
+      size: 2048, pageCount: 3, status: 'processing',
+    });
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe('/api/v1/knowledge-bases/kb-1/documents/pdf');
+    expect(init.body).toBeInstanceOf(FormData);
+    expect(init.headers).not.toHaveProperty('content-type');
+  });
+
+  it('maps backend text and PDF documents and extracted previews', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([
+        { id: 'doc-text-1', title: 'Policies', kind: 'text', file_name: null, content_bytes: 120, page_count: null, status: 'ready', updated_at: '2026-12-01T00:00:00Z', processing_error: null },
+        { id: 'doc-pdf-1', title: 'Guide', kind: 'pdf', file_name: 'Guide.pdf', content_bytes: 2048, page_count: 3, status: 'failed', updated_at: '2026-12-02T00:00:00Z', processing_error: 'This PDF is password-protected.' },
+      ]), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        document_id: 'doc-pdf-1', title: 'Guide', kind: 'pdf', file_name: 'Guide.pdf',
+        status: 'ready', markdown: '<!-- page: 1 -->\nText', content_bytes: 12,
+        page_count: 3, updated_at: '2026-12-02T00:00:00Z', truncated: false,
+      }), { status: 200, headers: { 'content-type': 'application/json' } })));
+
+    const documents = await listTextDocuments('kb-1');
+    expect(documents[0]).toMatchObject({ kind: 'text', title: 'Policies', status: 'ready' });
+    expect(documents[1]).toMatchObject({
+      kind: 'pdf', fileName: 'Guide.pdf', pageCount: 3, status: 'failed',
+      processingError: 'This PDF is password-protected.',
+    });
+
+    const preview = await getDocumentPreview('doc-pdf-1');
+    expect(preview).toMatchObject({ kind: 'pdf', pageCount: 3, truncated: false });
+    expect(preview.markdown).toContain('page: 1');
   });
 });

@@ -33,8 +33,24 @@ const chatbotWire = {
   created_at: '2026-11-30T00:00:00Z',
   updated_at: '2026-11-30T00:00:00Z',
 };
+const deploymentWire = {
+  id: 'deployment-1',
+  chatbot_id: 'bot-1',
+  knowledge_base_id: 'kb-1',
+  name: 'WorldTVGo website',
+  public_key: 'public-test-key',
+  status: 'active',
+  allowed_origins: ['https://worldtvgo.com'],
+  created_at: '2026-11-30T00:00:00Z',
+  updated_at: '2026-11-30T00:00:00Z',
+};
 
 let authenticated = true;
+let deploymentWires: typeof deploymentWire[] = [];
+let websiteWires: unknown[] = [];
+let crawlRunWire: unknown = null;
+let pageWires: Array<Record<string, unknown>> = [];
+let documentWires: Array<Record<string, unknown>> = [];
 
 function response(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
@@ -47,6 +63,15 @@ describe('knowledge dashboard', () => {
   beforeEach(() => {
     localStorage.clear();
     authenticated = true;
+    deploymentWires = [];
+    websiteWires = [source];
+    crawlRunWire = null;
+    pageWires = [{
+      id: 'page-1', title: 'Help', url: 'https://example.com/help',
+      selected: false, status: 'discovered', change_kind: 'new',
+      updated_at: '2026-11-30T00:00:00Z', preview_available: true,
+    }];
+    documentWires = [{ id: 'doc-text-1', title: 'Policies', kind: 'text', file_name: null, content_bytes: 120, page_count: null, status: 'ready', updated_at: '2026-12-01T00:00:00Z', processing_error: null }];
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/v1/chatbots') {
@@ -54,7 +79,12 @@ describe('knowledge dashboard', () => {
         return Promise.resolve(response([chatbotWire]));
       }
       if (url === '/api/v1/deployments') {
-        return Promise.resolve(response([]));
+        return Promise.resolve(response(deploymentWires));
+      }
+      if (url === '/api/v1/deployments/deployment-1' && init?.method === 'PATCH') {
+        const payload = JSON.parse(String(init.body)) as { name: string; allowed_origins: string[] };
+        deploymentWires = [{ ...deploymentWire, name: payload.name, allowed_origins: payload.allowed_origins }];
+        return Promise.resolve(response(deploymentWires[0]));
       }
       if (url === '/api/v1/auth/me') {
         if (!authenticated) {
@@ -90,21 +120,35 @@ describe('knowledge dashboard', () => {
         }]));
       }
       if (url === '/api/v1/knowledge-bases/kb-1/website-sources') {
-        return Promise.resolve(response([source]));
+        return Promise.resolve(response(websiteWires));
+      }
+      if (url === '/api/v1/knowledge-bases/kb-1/documents') {
+        return Promise.resolve(response(documentWires));
+      }
+      if (url === '/api/v1/knowledge-bases/kb-1/documents/pdf' && init?.method === 'POST') {
+        const file = (init.body as FormData).get('file') as File;
+        const wire = {
+          id: 'doc-pdf-1', title: file.name.replace(/\.pdf$/i, ''), kind: 'pdf',
+          file_name: file.name, content_bytes: file.size, page_count: 2, status: 'ready',
+          updated_at: '2026-12-02T00:00:00Z', processing_error: null,
+        };
+        documentWires = [wire, ...documentWires];
+        return Promise.resolve(response(wire, 202));
+      }
+      if (url === '/api/v1/documents/doc-pdf-1/preview') {
+        return Promise.resolve(response({
+          document_id: 'doc-pdf-1', title: 'Guide', kind: 'pdf', file_name: 'Guide.pdf',
+          status: 'ready', markdown: '<!-- page: 1 -->\nExtracted PDF guidance.',
+          content_bytes: 30, page_count: 2, updated_at: '2026-12-02T00:00:00Z', truncated: false,
+        }));
+      }
+      if (url === '/api/v1/website-sources/source-1/crawls/run-1') {
+        return Promise.resolve(response(crawlRunWire));
       }
       if (url === '/api/v1/website-sources/source-1/pages') {
         return Promise.resolve(response({
           selection_revision: 1,
-          pages: [{
-            id: 'page-1',
-            title: 'Help',
-            url: 'https://example.com/help',
-            selected: false,
-            status: 'discovered',
-            change_kind: 'new',
-            updated_at: '2026-11-30T00:00:00Z',
-            preview_available: true,
-          }],
+          pages: pageWires,
         }));
       }
       if (url === '/api/v1/website-sources/source-1/pages/page-1/preview') {
@@ -141,11 +185,62 @@ describe('knowledge dashboard', () => {
     expect(screen.getByRole('button', { name: 'Save & ingest' })).toBeEnabled();
   });
 
+  it('shows crawled pages and progress while discovery continues', async () => {
+    crawlRunWire = {
+      id: 'run-1', kind: 'discovery', status: 'processing', page_count: 1,
+      failed_count: 0, error: null, created_at: '2026-11-30T00:00:00Z',
+      started_at: '2026-11-30T00:00:00Z', completed_at: null,
+    };
+    websiteWires = [{ ...source, status: 'discovering', latest_run: crawlRunWire }];
+
+    render(<MemoryRouter initialEntries={['/knowledge/websites']}><App /></MemoryRouter>);
+
+    expect(await screen.findByText('1 page crawled')).toBeInTheDocument();
+    expect((await screen.findAllByText('Help')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('No pages discovered')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox', { name: 'Include Help' })[0]).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save & ingest' })).toBeDisabled();
+
+    crawlRunWire = { ...(crawlRunWire as object), page_count: 2 };
+    pageWires = [
+      ...pageWires,
+      {
+        id: 'page-2', title: 'About', url: 'https://example.com/about',
+        selected: false, status: 'discovered', change_kind: 'new',
+        updated_at: '2026-11-30T00:00:00Z', preview_available: true,
+      },
+    ];
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByText('2 pages crawled')).toBeInTheDocument();
+    expect((await screen.findAllByText('About')).length).toBeGreaterThan(0);
+  });
+
   it('renders both document ingestion actions', async () => {
     render(<MemoryRouter initialEntries={['/knowledge/documents']}><App /></MemoryRouter>);
-    expect(await screen.findByRole('button', { name: 'Add text' })).toBeEnabled();
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Add text' })).toBeEnabled());
     expect(screen.getByRole('button', { name: 'Upload PDF' })).toBeEnabled();
     expect((await screen.findAllByText('Support knowledge')).length).toBeGreaterThan(0);
+  });
+
+  it('uploads a PDF to the backend and previews its extracted text', async () => {
+    render(<MemoryRouter initialEntries={['/knowledge/documents']}><App /></MemoryRouter>);
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Upload PDF' })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload PDF' }));
+    const input = document.querySelectorAll('input[type="file"]');
+    const file = new File(['%PDF-1.4 fake'], 'Guide.pdf', { type: 'application/pdf' });
+    fireEvent.change(input[input.length - 1]!, { target: { files: [file] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 1 PDF' }));
+
+    expect(await screen.findAllByText('Guide')).not.toHaveLength(0);
+    const uploadCall = (fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls
+      .find(([path]) => path === '/api/v1/knowledge-bases/kb-1/documents/pdf');
+    expect(uploadCall?.[1].body).toBeInstanceOf(FormData);
+    expect(uploadCall?.[1].headers).not.toHaveProperty('content-type');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview Guide' }));
+    expect(await screen.findByRole('heading', { name: 'Extracted content' })).toBeInTheDocument();
+    expect(await screen.findByText('Extracted PDF guidance.')).toBeInTheDocument();
   });
 
   it('previews scraped content in readable and raw views', async () => {
@@ -178,6 +273,56 @@ describe('knowledge dashboard', () => {
         name: 'MiravoStream helper',
         knowledge_base_id: 'kb-1',
       });
+    });
+  });
+
+  it('opens and copies the deployed chatbot link', async () => {
+    deploymentWires = [deploymentWire];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<MemoryRouter initialEntries={['/chatbots']}><App /></MemoryRouter>);
+
+    const open = await screen.findByRole('link', { name: 'Open chatbot' });
+    expect(open).toHaveAttribute(
+      'href',
+      'http://localhost:5174/widget/?bot=public-test-key',
+    );
+    expect(open).toHaveAttribute('target', '_blank');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        'http://localhost:5174/widget/?bot=public-test-key',
+      );
+    });
+    expect(await screen.findByText('Chatbot link copied.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy embed code' }));
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        '<script type="module" src="http://localhost:5174/widget/embed.js" data-ragbot-key="public-test-key" data-ragbot-theme="light"></script>',
+      );
+    });
+  });
+
+  it('edits an existing deployment origin without replacing its public key', async () => {
+    deploymentWires = [deploymentWire];
+    render(<MemoryRouter initialEntries={['/chatbots']}><App /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit origins' }));
+    const origins = screen.getByRole('textbox', { name: 'Allowed origins' });
+    expect(origins).toHaveValue('https://worldtvgo.com');
+    fireEvent.change(origins, { target: { value: 'https://worldtvgo.com\nhttps://chat.example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save origins' }));
+
+    await vi.waitFor(() => expect(screen.getByText('Deployment origins updated.')).toBeInTheDocument());
+    expect(deploymentWires[0]).toMatchObject({
+      public_key: 'public-test-key',
+      allowed_origins: ['https://worldtvgo.com', 'https://chat.example.com'],
     });
   });
 

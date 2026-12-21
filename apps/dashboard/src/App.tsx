@@ -21,6 +21,7 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  LinearProgress,
   MenuItem,
   Paper,
   Select,
@@ -47,6 +48,7 @@ import ArticleOutlined from '@mui/icons-material/ArticleOutlined';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import CloudUploadOutlined from '@mui/icons-material/CloudUploadOutlined';
+import ContentCopyRounded from '@mui/icons-material/ContentCopyRounded';
 import DarkModeOutlined from '@mui/icons-material/DarkModeOutlined';
 import DashboardRounded from '@mui/icons-material/DashboardRounded';
 import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
@@ -56,6 +58,7 @@ import LanguageRounded from '@mui/icons-material/LanguageRounded';
 import LightModeOutlined from '@mui/icons-material/LightModeOutlined';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
 import MenuRounded from '@mui/icons-material/MenuRounded';
+import OpenInNewRounded from '@mui/icons-material/OpenInNewRounded';
 import PreviewRounded from '@mui/icons-material/PreviewRounded';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import RocketLaunchOutlined from '@mui/icons-material/RocketLaunchOutlined';
@@ -69,11 +72,12 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 import mascotUrl from '../../chat-widget/src/components/chatbot/assets/bot-idle.webp';
 import { AuthApiError, getCurrentUser, login, logout, type DashboardUser } from './authApi';
 import { LoginScreen, SessionLoading } from './LoginScreen';
-import { createChatbot, createDeployment, defaultChatbotConfiguration, listChatbots, listDeployments, updateChatbot, type ChatbotInput } from './chatbotApi';
-import { createPdfSource, createTextSource, loadDashboardState, resetDashboardState, saveDashboardState } from './mockRepository';
+import { createChatbot, createDeployment, defaultChatbotConfiguration, listChatbots, listDeployments, updateChatbot, updateDeployment, type ChatbotInput } from './chatbotApi';
+import { loadDashboardState, resetDashboardState, saveDashboardState } from './mockRepository';
 import { createRagbotTheme } from './theme';
-import type { Chatbot, ChatbotConfiguration, CrawlOptions, DashboardState, Deployment, DiscoveredPage, DocumentSource, KnowledgeBase, SourceStatus, WebsitePagePreview, WebsiteSource } from './types';
-import { ApiError, createKnowledgeBase, createWebsiteSource, deleteWebsiteSource, getCrawlRun, getWebsitePagePreview, ingestWebsiteSelection, listKnowledgeBases, listWebsitePages, listWebsiteSources, rediscoverWebsite } from './websiteApi';
+import type { Chatbot, ChatbotConfiguration, CrawlOptions, CrawlRun, DashboardState, Deployment, DiscoveredPage, DocumentPreview, DocumentSource, KnowledgeBase, SourceStatus, WebsitePagePreview, WebsiteSource } from './types';
+import { ApiError, createKnowledgeBase, createTextDocument, createWebsiteSource, deleteTextDocument, deleteWebsiteSource, getCrawlRun, getDocumentPreview, getWebsitePagePreview, ingestWebsiteSelection, listKnowledgeBases, listTextDocuments, listWebsitePages, listWebsiteSources, rediscoverWebsite, reingestDocument, uploadPdfDocument } from './websiteApi';
+import { buildWidgetEmbedCode, buildWidgetLink } from './widgetLink';
 
 const DRAWER_WIDTH = 272;
 const THEME_KEY = 'ragbot.dashboard.theme';
@@ -107,6 +111,16 @@ const statusMeta: Record<SourceStatus, { label: string; tone: string }> = {
   processing: { label: 'Processing', tone: 'status--busy' },
   failed: { label: 'Needs attention', tone: 'status--failed' },
 };
+
+function isActiveRun(run: CrawlRun | null | undefined) {
+  return Boolean(run && ['queued', 'claimed', 'processing'].includes(run.status));
+}
+
+function visiblePageCount(site: WebsiteSource) {
+  return site.latestRun?.kind === 'discovery' && isActiveRun(site.latestRun)
+    ? site.latestRun.pageCount
+    : site.pageCount;
+}
 
 function StatusChip({ status }: { status: SourceStatus }) {
   const meta = statusMeta[status];
@@ -196,13 +210,39 @@ function App() {
     }
   }, []);
 
+  const reloadDocuments = useCallback(async (id: string, signal?: AbortSignal) => {
+    if (!id) return;
+    try {
+      const documents = await listTextDocuments(id, signal);
+      const localTextSources = loadDashboardState().documents.filter(
+        (document): document is Extract<DocumentSource, { kind: 'text' }> =>
+          document.kind === 'text' && document.id.startsWith('text-'),
+      );
+      const knownTitles = new Set(documents.map((document) => document.title));
+      for (const source of localTextSources) {
+        if (!knownTitles.has(source.title) && source.content.trim()) {
+          await createTextDocument(id, source.title, source.content);
+        }
+      }
+      const syncedDocuments = localTextSources.length ? await listTextDocuments(id, signal) : documents;
+      setState((current) => ({
+        ...current,
+        documents: syncedDocuments,
+      }));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setApiError(error instanceof Error ? error.message : 'Could not load text sources.');
+    }
+  }, []);
+
   useEffect(() => {
     if (!knowledgeBaseId) { setWebsites([]); return; }
     localStorage.setItem(KNOWLEDGE_BASE_KEY, knowledgeBaseId);
     const controller = new AbortController();
     void reloadWebsites(knowledgeBaseId, controller.signal);
+    void reloadDocuments(knowledgeBaseId, controller.signal);
     return () => controller.abort();
-  }, [knowledgeBaseId, reloadWebsites]);
+  }, [knowledgeBaseId, reloadDocuments, reloadWebsites]);
 
   const addKnowledgeBase = async (name: string) => {
     try {
@@ -216,12 +256,6 @@ function App() {
     }
   };
 
-  const completeDocument = (sourceId: string) => {
-    window.setTimeout(() => {
-      setState((current) => ({ ...current, documents: current.documents.map((doc) => doc.id === sourceId ? { ...doc, status: 'ready', updatedAt: new Date().toISOString() } : doc) }));
-      setMessage('Source processed and ready for Ragbot.');
-    }, 1100);
-  };
   const toggleTheme = () => setMode((current) => current === 'dark' ? 'light' : 'dark');
   const signIn = async (email: string, password: string) => {
     const currentUser = await login(email, password);
@@ -266,7 +300,7 @@ function App() {
           <Routes>
             <Route path="/knowledge" element={<Overview state={state} websites={websites} knowledgeBaseName={knowledgeBases.find((item) => item.id === knowledgeBaseId)?.name ?? ''} />} />
             <Route path="/knowledge/websites" element={<Websites knowledgeBaseId={knowledgeBaseId} websites={websites} setWebsites={setWebsites} reload={() => reloadWebsites(knowledgeBaseId)} notify={setMessage} />} />
-            <Route path="/knowledge/documents" element={<Documents state={state} setState={setState} completeDocument={completeDocument} notify={setMessage} />} />
+            <Route path="/knowledge/documents" element={<Documents knowledgeBaseId={knowledgeBaseId} state={state} setState={setState} notify={setMessage} />} />
             <Route path="/chatbots" element={<Chatbots knowledgeBases={knowledgeBases} knowledgeBaseId={knowledgeBaseId} notify={setMessage} />} />
             <Route path="*" element={<Navigate to="/knowledge" replace />} />
           </Routes>
@@ -297,7 +331,7 @@ function DashboardShell({ children, mobileOpen, onMobileToggle, mode, onToggleTh
         <Avatar src={mascotUrl} variant="rounded" className="brand-avatar" />
         <Box><Typography className="brand-name">Ragbot</Typography><Typography className="brand-sub">Knowledge studio</Typography></Box>
       </Stack>
-      <Typography className="nav-label">Knowledge base</Typography>
+      <Typography className="nav-label nav-label--first">Knowledge base</Typography>
       <Select size="small" fullWidth value={knowledgeBaseId} onChange={(event) => onKnowledgeBaseChange(event.target.value)} className="chatbot-select" IconComponent={ExpandMoreRounded} displayEmpty>
         {!knowledgeBases.length && <MenuItem value="" disabled>No knowledge bases</MenuItem>}
         {knowledgeBases.map((item) => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
@@ -441,24 +475,39 @@ function Websites({ knowledgeBaseId, websites, setWebsites, reload, notify }: { 
   }, [loadPages, selected?.id, selected?.pageCount, selected?.selectionRevision]);
 
   useEffect(() => {
-    const active = websites.filter((site) => site.latestRun && ['queued', 'processing'].includes(site.latestRun.status));
+    const active = websites.filter((site) => isActiveRun(site.latestRun));
     if (!active.length) return;
     let stopped = false;
-    const started = Date.now();
     const poll = async () => {
-      if (stopped || document.hidden || Date.now() - started > 15 * 60 * 1000) return;
+      if (stopped || document.hidden) return;
       try {
         const runs = await Promise.all(active.map((site) => getCrawlRun(site.id, site.latestRun!.id)));
+        if (stopped) return;
+        setWebsites((current) => {
+          let changed = false;
+          const next = current.map((site) => {
+            const run = runs.find((item) => item.id === site.latestRun?.id);
+            if (!run || (run.status === site.latestRun?.status && run.pageCount === site.latestRun.pageCount)) return site;
+            changed = true;
+            return { ...site, latestRun: run };
+          });
+          return changed ? next : current;
+        });
+        const selectedRun = runs.find((run) => run.id === selected?.latestRun?.id);
+        if (selected?.id && selectedRun?.kind === 'discovery' && selectedRun.pageCount !== selected.latestRun?.pageCount) {
+          await loadPages(selected.id);
+        }
         if (runs.some((run) => run.status === 'completed' || run.status === 'failed')) await reload();
       } catch (error) {
         if (!stopped) notify(error instanceof Error ? error.message : 'Could not refresh crawl status.');
       }
     };
-    const interval = window.setInterval(() => { void poll(); }, 2000);
+    const interval = window.setInterval(() => { void poll(); }, 3000);
     const onVisibility = () => { if (!document.hidden) void poll(); };
     document.addEventListener('visibilitychange', onVisibility);
+    void poll();
     return () => { stopped = true; window.clearInterval(interval); document.removeEventListener('visibilitychange', onVisibility); };
-  }, [notify, reload, websites]);
+  }, [loadPages, notify, reload, selected?.id, selected?.latestRun?.id, selected?.latestRun?.pageCount, setWebsites, websites]);
 
   const handleActionError = (error: unknown, fallback: string) => {
     const message = error instanceof Error ? error.message : fallback;
@@ -499,6 +548,7 @@ function Websites({ knowledgeBaseId, websites, setWebsites, reload, notify }: { 
   };
 
   const selectionKey = pages.filter((page) => page.included && page.discoveryStatus === 'discovered').map((page) => page.id).sort().join(',');
+  const discoveryRun = selected?.latestRun?.kind === 'discovery' && isActiveRun(selected.latestRun) ? selected.latestRun : null;
   const dirty = selectionKey !== savedSelection;
   const saveAndIngest = async () => {
     if (!selected || !selectionKey) return;
@@ -526,21 +576,23 @@ function Websites({ knowledgeBaseId, websites, setWebsites, reload, notify }: { 
     <div className="notice"><Alert severity="info" variant="outlined">URLs are discovered from the site sitemap and public links. Select the pages Ragbot should use before ingestion.</Alert><Button variant="contained" startIcon={<AddRounded />} onClick={() => setDialogOpen(true)}>Add website</Button></div>
     <Paper variant="outlined" className="content-card">
       <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}><Box><Typography variant="h6">Sources</Typography><Typography variant="body2" color="text.secondary">{websites.length} website{websites.length === 1 ? '' : 's'}</Typography></Box><Button size="small" startIcon={<RefreshRounded />} onClick={() => void reload()}>Refresh status</Button></Stack>
-      {websites.length === 0 ? <EmptyState icon={<LanguageRounded />} title="No websites yet" body={knowledgeBaseId ? 'Add a public URL to start building this knowledge base.' : 'Create or select a knowledge base first.'} action={knowledgeBaseId ? <Button variant="contained" onClick={() => setDialogOpen(true)}>Add website</Button> : undefined} /> : <Stack spacing={1}>{websites.map((site) => <Paper key={site.id} variant="outlined" className={`source-row ${selected?.id === site.id ? 'selected' : ''}`} onClick={() => setSelectedId(site.id)}><span className="source-icon"><LanguageRounded /></span><Box sx={{ flex: 1, minWidth: 0 }}><div className="source-title">{site.name}</div><div className="source-url">{site.url}</div></Box><span className="source-meta"><span>{site.pageCount} page{site.pageCount === 1 ? '' : 's'}</span><span>{formatDate(site.lastCrawledAt)}</span><StatusChip status={site.status} /></span></Paper>)}</Stack>}
+      {websites.length === 0 ? <EmptyState icon={<LanguageRounded />} title="No websites yet" body={knowledgeBaseId ? 'Add a public URL to start building this knowledge base.' : 'Create or select a knowledge base first.'} action={knowledgeBaseId ? <Button variant="contained" onClick={() => setDialogOpen(true)}>Add website</Button> : undefined} /> : <Stack spacing={1}>{websites.map((site) => <Paper key={site.id} variant="outlined" className={`source-row ${selected?.id === site.id ? 'selected' : ''}`} onClick={() => setSelectedId(site.id)}><span className="source-icon"><LanguageRounded /></span><Box sx={{ flex: 1, minWidth: 0 }}><div className="source-title">{site.name}</div><div className="source-url">{site.url}</div></Box><span className="source-meta"><span>{visiblePageCount(site)} page{visiblePageCount(site) === 1 ? '' : 's'}</span><span>{formatDate(site.lastCrawledAt)}</span><StatusChip status={site.status} /></span></Paper>)}</Stack>}
     </Paper>
     {selected && <Paper variant="outlined" className="content-card">
-        <Stack direction={{ xs: 'column', md: 'row' }} gap={2} alignItems={{ md: 'center' }} justifyContent="space-between"><Box><Stack direction="row" alignItems="center" gap={1}><Typography variant="h6">Review pages</Typography><span className="summary-count">{pages.filter((page) => page.included).length} included</span></Stack><Typography variant="body2" color="text.secondary">Choose which pages Ragbot may use when answering.</Typography></Box><Stack direction="row" gap={1} alignItems="center" className="review-actions"><Button variant="outlined" startIcon={<RefreshRounded />} disabled={Boolean(selected.latestRun && ['queued', 'processing'].includes(selected.latestRun.status))} onClick={() => void recrawl(selected)}>Rediscover</Button><Tooltip title="Remove website"><IconButton color="error" onClick={() => void remove(selected)} aria-label="Remove website"><DeleteOutlineRounded /></IconButton></Tooltip></Stack></Stack>
+        <Stack direction={{ xs: 'column', md: 'row' }} gap={2} alignItems={{ md: 'center' }} justifyContent="space-between"><Box><Stack direction="row" alignItems="center" gap={1}><Typography variant="h6">Review pages</Typography><span className="summary-count">{pages.filter((page) => page.included).length} included</span></Stack><Typography variant="body2" color="text.secondary">Choose which pages Ragbot may use when answering.</Typography></Box><Stack direction="row" gap={1} alignItems="center" className="review-actions"><Button variant="outlined" startIcon={<RefreshRounded />} disabled={isActiveRun(selected.latestRun)} onClick={() => void recrawl(selected)}>Rediscover</Button><Tooltip title="Remove website"><IconButton color="error" onClick={() => void remove(selected)} aria-label="Remove website"><DeleteOutlineRounded /></IconButton></Tooltip></Stack></Stack>
        {selected.status === 'failed' && selected.error && <Alert severity="error" sx={{ mt: 2 }}>{selected.error}</Alert>}
-      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5} my={2} alignItems={{ sm: 'center' }} className="toolbar-row"><TextField value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" sx={{ flex: 1 }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded fontSize="small" /></InputAdornment> }} /><Button variant="outlined" startIcon={<CheckCircleRounded />} disabled={!pages.length} onClick={() => updatePages(pages.map((page) => ({ ...page, included: page.discoveryStatus === 'discovered' })))}>Include all</Button><Button variant="outlined" disabled={!pages.length} onClick={() => updatePages(pages.map((page) => ({ ...page, included: false })))}>Exclude all</Button><Button variant="contained" startIcon={saving ? <CircularProgress size={16} /> : <SaveRounded />} disabled={!dirty || !selectionKey || saving || Boolean(selected.latestRun && ['queued', 'processing'].includes(selected.latestRun.status))} onClick={() => void saveAndIngest()}>Save & ingest</Button></Stack>
-        {pages.length ? <PageReviewTable pages={filteredPages} onToggle={(id) => updatePages(pages.map((page) => page.id === id && page.discoveryStatus === 'discovered' ? { ...page, included: !page.included } : page))} onPreview={setPreviewPage} /> : <EmptyState icon={<ArticleOutlined />} title="No pages discovered" body={selected.status === 'discovering' ? 'Discovery is in progress.' : 'Rediscover this source to look for public pages.'} />}
+       {selected.latestRun?.kind === 'discovery' && selected.latestRun.status === 'completed' && selected.latestRun.failedCount > 0 && <Alert severity="warning" sx={{ mt: 2 }}>{selected.latestRun.failedCount} page{selected.latestRun.failedCount === 1 ? '' : 's'} could not be read. Open the page preview to see what the website returned.</Alert>}
+       {discoveryRun && <Box sx={{ mt: 2 }} role="status" aria-live="polite"><Typography variant="body2" fontWeight={600}>{discoveryRun.status === 'processing' ? `${discoveryRun.pageCount} page${discoveryRun.pageCount === 1 ? '' : 's'} crawled` : 'Crawl queued'}</Typography><Typography variant="caption" color="text.secondary">Pages appear below as they are crawled. Up to {selected.options.pageLimit} pages.</Typography><LinearProgress sx={{ mt: 1 }} /></Box>}
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5} my={2} alignItems={{ sm: 'center' }} className="toolbar-row"><TextField value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" sx={{ flex: 1 }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded fontSize="small" /></InputAdornment> }} /><Button variant="outlined" startIcon={<CheckCircleRounded />} disabled={!pages.length || Boolean(discoveryRun)} onClick={() => updatePages(pages.map((page) => ({ ...page, included: page.discoveryStatus === 'discovered' })))}>Include all</Button><Button variant="outlined" disabled={!pages.length || Boolean(discoveryRun)} onClick={() => updatePages(pages.map((page) => ({ ...page, included: false })))}>Exclude all</Button><Button variant="contained" startIcon={saving ? <CircularProgress size={16} /> : <SaveRounded />} disabled={!dirty || !selectionKey || saving || isActiveRun(selected.latestRun)} onClick={() => void saveAndIngest()}>Save & ingest</Button></Stack>
+        {pages.length ? <PageReviewTable pages={filteredPages} readOnly={Boolean(discoveryRun)} onToggle={(id) => updatePages(pages.map((page) => page.id === id && page.discoveryStatus === 'discovered' ? { ...page, included: !page.included } : page))} onPreview={setPreviewPage} /> : discoveryRun ? <Typography variant="body2" color="text.secondary">Waiting for the first page…</Typography> : <EmptyState icon={<ArticleOutlined />} title="No pages discovered" body="Rediscover this source to look for public pages." />}
      </Paper>}
      <WebsitePagePreviewDialog sourceId={selected?.id ?? ''} page={previewPage} onClose={() => setPreviewPage(null)} />
      <AddWebsiteDialog open={dialogOpen} onClose={() => setDialogOpen(false)} onSubmit={(url, options) => { void addWebsite(url, options); }} existingUrls={websites.map((site) => site.url)} />
    </Stack>;
 }
 
-function PageReviewTable({ pages, onToggle, onPreview }: { pages: DiscoveredPage[]; onToggle: (id: string) => void; onPreview: (page: DiscoveredPage) => void }) {
-  return <><TableContainer className="desktop-table"><Table><TableHead><TableRow><TableCell padding="checkbox">Include</TableCell><TableCell>Page</TableCell><TableCell>Change</TableCell><TableCell>Last modified</TableCell><TableCell align="right">Preview</TableCell></TableRow></TableHead><TableBody>{pages.map((page) => <TableRow key={page.id} hover><TableCell padding="checkbox"><Checkbox checked={page.included} disabled={page.discoveryStatus === 'missing'} onChange={() => onToggle(page.id)} inputProps={{ 'aria-label': `Include ${page.title}` }} /></TableCell><TableCell><Typography variant="body2" fontWeight={650}>{page.title}</Typography><Typography variant="caption" color="text.secondary">{page.url}</Typography></TableCell><TableCell><Chip size="small" variant="outlined" label={page.status} color={page.status === 'missing' ? 'error' : page.status === 'new' ? 'success' : 'default'} /></TableCell><TableCell>{formatDate(page.modifiedAt)}</TableCell><TableCell align="right"><Tooltip title={page.previewAvailable ? 'Preview latest scraped content' : 'No scraped content available'}><span><IconButton size="small" disabled={!page.previewAvailable} onClick={() => onPreview(page)} aria-label={`Preview ${page.title}`}><PreviewRounded fontSize="small" /></IconButton></span></Tooltip></TableCell></TableRow>)}</TableBody></Table></TableContainer><Stack className="mobile-cards" spacing={1}>{pages.map((page) => <Paper key={page.id} variant="outlined" className="mobile-source-card"><Stack direction="row" gap={1}><Checkbox checked={page.included} disabled={page.discoveryStatus === 'missing'} onChange={() => onToggle(page.id)} inputProps={{ 'aria-label': `Include ${page.title}` }} /><Box sx={{ minWidth: 0, flex: 1 }}><Typography fontWeight={700}>{page.title}</Typography><Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{page.url}</Typography></Box><Chip size="small" label={page.status} /></Stack><Button size="small" startIcon={<PreviewRounded />} disabled={!page.previewAvailable} onClick={() => onPreview(page)}>Preview content</Button></Paper>)}</Stack></>;
+function PageReviewTable({ pages, readOnly, onToggle, onPreview }: { pages: DiscoveredPage[]; readOnly: boolean; onToggle: (id: string) => void; onPreview: (page: DiscoveredPage) => void }) {
+  return <><TableContainer className="desktop-table"><Table><TableHead><TableRow><TableCell padding="checkbox">Include</TableCell><TableCell>Page</TableCell><TableCell>Change</TableCell><TableCell>Last modified</TableCell><TableCell align="right">Preview</TableCell></TableRow></TableHead><TableBody>{pages.map((page) => <TableRow key={page.id} hover><TableCell padding="checkbox"><Checkbox checked={page.included} disabled={readOnly || page.discoveryStatus === 'missing'} onChange={() => onToggle(page.id)} inputProps={{ 'aria-label': `Include ${page.title}` }} /></TableCell><TableCell><Typography variant="body2" fontWeight={500}>{page.title}</Typography><Typography variant="caption" color="text.secondary">{page.url}</Typography></TableCell><TableCell><Chip size="small" variant="outlined" label={page.status} color={page.status === 'missing' ? 'error' : page.status === 'new' ? 'success' : 'default'} /></TableCell><TableCell>{formatDate(page.modifiedAt)}</TableCell><TableCell align="right"><Tooltip title={page.previewAvailable ? 'Preview latest scraped content' : 'No scraped content available'}><span><IconButton size="small" disabled={!page.previewAvailable} onClick={() => onPreview(page)} aria-label={`Preview ${page.title}`}><PreviewRounded fontSize="small" /></IconButton></span></Tooltip></TableCell></TableRow>)}</TableBody></Table></TableContainer><Stack className="mobile-cards" spacing={1}>{pages.map((page) => <Paper key={page.id} variant="outlined" className="mobile-source-card"><Stack direction="row" gap={1}><Checkbox checked={page.included} disabled={readOnly || page.discoveryStatus === 'missing'} onChange={() => onToggle(page.id)} inputProps={{ 'aria-label': `Include ${page.title}` }} /><Box sx={{ minWidth: 0, flex: 1 }}><Typography fontWeight={600}>{page.title}</Typography><Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{page.url}</Typography></Box><Chip size="small" label={page.status} /></Stack><Button size="small" startIcon={<PreviewRounded />} disabled={!page.previewAvailable} onClick={() => onPreview(page)}>Preview content</Button></Paper>)}</Stack></>;
 }
 
 function WebsitePagePreviewDialog({ sourceId, page, onClose }: { sourceId: string; page: DiscoveredPage | null; onClose: () => void }) {
@@ -650,19 +702,42 @@ function Chatbots({ knowledgeBases, knowledgeBaseId, notify }: { knowledgeBases:
   const deploy = async (input: { name: string; allowedOrigins: string[] }) => {
     if (!deployFor) return;
     try {
-      const deployment = await createDeployment({ chatbotId: deployFor.id, ...input });
+      const existing = deployments.find((item) => item.chatbotId === deployFor.id);
+      const deployment = existing
+        ? await updateDeployment(existing.id, input)
+        : await createDeployment({ chatbotId: deployFor.id, ...input });
       setDeployFor(null);
       setCreatedId('');
-      notify(`Deployed. Public key starts ${deployment.publicKey.slice(0, 6)}…`);
+      notify(existing ? 'Deployment origins updated.' : `Deployed. Public key starts ${deployment.publicKey.slice(0, 6)}…`);
       await reload();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create the deployment.');
+      setError(reason instanceof Error ? reason.message : 'Could not save the deployment.');
     }
   };
 
   const knowledgeBaseName = (id: string | null) => knowledgeBases.find((item) => item.id === id)?.name ?? 'No knowledge base';
   const deploymentFor = (chatbotId: string) => deployments.find((item) => item.chatbotId === chatbotId);
   const createdChatbot = chatbots.find((item) => item.id === createdId) ?? null;
+
+  const copyChatbotLink = async (deployment: Deployment) => {
+    try {
+      const theme = chatbots.find((bot) => bot.id === deployment.chatbotId)?.configuration.theme ?? 'light';
+      await navigator.clipboard.writeText(buildWidgetLink(deployment.publicKey, theme));
+      notify('Chatbot link copied.');
+    } catch {
+      setError('Could not copy the chatbot link. Open it and copy the address from the browser.');
+    }
+  };
+
+  const copyEmbedCode = async (deployment: Deployment) => {
+    try {
+      const theme = chatbots.find((bot) => bot.id === deployment.chatbotId)?.configuration.theme ?? 'light';
+      await navigator.clipboard.writeText(buildWidgetEmbedCode(deployment.publicKey, theme));
+      notify('Embed code copied. Add it before the closing body tag on your website.');
+    } catch {
+      setError('Could not copy the embed code. Check browser clipboard permissions.');
+    }
+  };
 
   return (
     <Stack spacing={3}>
@@ -708,8 +783,39 @@ function Chatbots({ knowledgeBases, knowledgeBaseId, notify }: { knowledgeBases:
                     <span className={`status ${deployment ? 'status--ready' : 'status--busy'}`}><span className="status-dot" aria-hidden="true" />{deployment ? 'Live' : 'Draft'}</span>
                   </span>
                   <div className="row-actions">
+                    {deployment && (
+                      <>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<OpenInNewRounded />}
+                          component="a"
+                          href={buildWidgetLink(deployment.publicKey, chatbot.configuration.theme)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open chatbot
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<ContentCopyRounded />}
+                          onClick={() => void copyChatbotLink(deployment)}
+                        >
+                          Copy link
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<ContentCopyRounded />}
+                          onClick={() => void copyEmbedCode(deployment)}
+                        >
+                          Copy embed code
+                        </Button>
+                      </>
+                    )}
                     <Button size="small" variant="outlined" startIcon={<TuneRounded />} onClick={() => openEdit(chatbot)}>Configure</Button>
-                    <Button size="small" variant="outlined" startIcon={<RocketLaunchOutlined />} onClick={() => setDeployFor(chatbot)} disabled={Boolean(deployment)}>{deployment ? 'Deployed' : 'Deploy'}</Button>
+                    <Button size="small" variant="outlined" startIcon={deployment ? <TuneRounded /> : <RocketLaunchOutlined />} onClick={() => setDeployFor(chatbot)}>{deployment ? 'Edit origins' : 'Deploy'}</Button>
                   </div>
                 </Paper>
               );
@@ -725,7 +831,7 @@ function Chatbots({ knowledgeBases, knowledgeBaseId, notify }: { knowledgeBases:
         )}
       </Paper>
       <ChatbotDialog open={dialogOpen} chatbot={editing} knowledgeBases={knowledgeBases} defaultKnowledgeBaseId={knowledgeBaseId} onClose={() => setDialogOpen(false)} onSubmit={save} />
-      <DeployDialog open={Boolean(deployFor)} chatbot={deployFor} onClose={() => setDeployFor(null)} onSubmit={deploy} />
+      <DeployDialog open={Boolean(deployFor)} chatbot={deployFor} deployment={deployFor ? deploymentFor(deployFor.id) ?? null : null} onClose={() => setDeployFor(null)} onSubmit={deploy} />
     </Stack>
   );
 }
@@ -775,6 +881,10 @@ function ChatbotDialog({ open, chatbot, knowledgeBases, defaultKnowledgeBaseId, 
             {knowledgeBases.map((item) => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
           </TextField>
           <TextField fullWidth multiline minRows={2} label="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} inputProps={{ maxLength: 5000 }} />
+          <TextField select fullWidth label="Widget theme" value={configuration.theme} onChange={(event) => setConfiguration((current) => ({ ...current, theme: event.target.value as ChatbotConfiguration['theme'] }))}>
+            <MenuItem value="light">Light</MenuItem>
+            <MenuItem value="dark">Dark</MenuItem>
+          </TextField>
           <Button sx={{ alignSelf: 'flex-start' }} startIcon={<TuneRounded />} onClick={() => setAdvanced((value) => !value)}>{advanced ? 'Hide' : 'Show'} advanced settings</Button>
           {advanced && (
             <Stack spacing={2}>
@@ -797,7 +907,7 @@ function ChatbotDialog({ open, chatbot, knowledgeBases, defaultKnowledgeBaseId, 
   );
 }
 
-function DeployDialog({ open, chatbot, onClose, onSubmit }: { open: boolean; chatbot: Chatbot | null; onClose: () => void; onSubmit: (input: { name: string; allowedOrigins: string[] }) => Promise<void> }) {
+function DeployDialog({ open, chatbot, deployment, onClose, onSubmit }: { open: boolean; chatbot: Chatbot | null; deployment: Deployment | null; onClose: () => void; onSubmit: (input: { name: string; allowedOrigins: string[] }) => Promise<void> }) {
   const [name, setName] = useState('');
   const [origins, setOrigins] = useState('');
   const [error, setError] = useState('');
@@ -805,11 +915,11 @@ function DeployDialog({ open, chatbot, onClose, onSubmit }: { open: boolean; cha
 
   useEffect(() => {
     if (!open) return;
-    setName(chatbot?.name ?? '');
-    setOrigins('');
+    setName(deployment?.name ?? chatbot?.name ?? '');
+    setOrigins(deployment?.allowedOrigins.join('\n') ?? '');
     setError('');
     setSaving(false);
-  }, [open, chatbot]);
+  }, [open, chatbot, deployment]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -835,7 +945,7 @@ function DeployDialog({ open, chatbot, onClose, onSubmit }: { open: boolean; cha
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ component: 'form', onSubmit: (event: FormEvent) => { void submit(event); } }}>
-      <DialogTitle>Deploy {chatbot?.name ?? 'chatbot'}</DialogTitle>
+      <DialogTitle>{deployment ? 'Edit deployment origins' : `Deploy ${chatbot?.name ?? 'chatbot'}`}</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>The widget only answers on the origins listed here. A deployment issues one public key.</Typography>
         <Stack spacing={2}>
@@ -846,21 +956,89 @@ function DeployDialog({ open, chatbot, onClose, onSubmit }: { open: boolean; cha
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="contained" disabled={saving}>Deploy</Button>
+        <Button type="submit" variant="contained" disabled={saving}>{deployment ? 'Save origins' : 'Deploy'}</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-function Documents({ state, setState, completeDocument, notify }: { state: DashboardState; setState: React.Dispatch<React.SetStateAction<DashboardState>>; completeDocument: (id: string) => void; notify: (message: string) => void }) {
-  const [pdfOpen, setPdfOpen] = useState(false); const [textOpen, setTextOpen] = useState(false); const [search, setSearch] = useState(''); const [filter, setFilter] = useState<'all' | 'pdf' | 'text'>('all'); const [pendingPdfs, setPendingPdfs] = useState<File[]>([]); const [dropping, setDropping] = useState(false);
+function Documents({ knowledgeBaseId, state, setState, notify }: { knowledgeBaseId: string; state: DashboardState; setState: React.Dispatch<React.SetStateAction<DashboardState>>; notify: (message: string) => void }) {
+  const [pdfOpen, setPdfOpen] = useState(false); const [textOpen, setTextOpen] = useState(false); const [search, setSearch] = useState(''); const [filter, setFilter] = useState<'all' | 'pdf' | 'text'>('all'); const [pendingPdfs, setPendingPdfs] = useState<File[]>([]); const [dropping, setDropping] = useState(false); const [previewDoc, setPreviewDoc] = useState<DocumentSource | null>(null); const [uploading, setUploading] = useState(false);
+  const hasProcessingText = state.documents.some((document) => document.status === 'processing');
+  useEffect(() => {
+    if (!knowledgeBaseId || !hasProcessingText) return;
+    const refresh = () => {
+      if (document.hidden) return;
+      void listTextDocuments(knowledgeBaseId)
+        .then((documents) => setState((current) => ({ ...current, documents })))
+        .catch(() => undefined);
+    };
+    const timer = window.setInterval(refresh, 3000);
+    const onVisibility = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [hasProcessingText, knowledgeBaseId, setState]);
   const openPdfs = (files: File[]) => { setPendingPdfs(files); setPdfOpen(true); };
   const filtered = state.documents.filter((doc) => (filter === 'all' || doc.kind === filter) && doc.title.toLowerCase().includes(search.toLowerCase()));
-  const addPdfs = (files: File[]) => { const duplicates = files.filter((file) => state.documents.some((doc) => doc.kind === 'pdf' && doc.fileName === file.name && doc.size === file.size)); const valid = files.filter((file) => file.type === 'application/pdf' && file.size <= 20 * 1024 * 1024 && !duplicates.includes(file)); if (!valid.length) { notify(duplicates.length ? 'Those PDFs are already in the knowledge base.' : 'Choose PDF files up to 20 MB.'); return; } const sources = valid.map(createPdfSource); setState((current) => ({ ...current, documents: [...sources, ...current.documents] })); sources.forEach((source) => completeDocument(source.id)); setPdfOpen(false); notify(`${sources.length} PDF${sources.length === 1 ? '' : 's'} added for processing.`); };
-  const addText = (title: string, content: string) => { const source = createTextSource(title, content); setState((current) => ({ ...current, documents: [source, ...current.documents] })); completeDocument(source.id); setTextOpen(false); notify('Text source added for processing.'); };
-  const remove = (doc: DocumentSource) => { if (!window.confirm(`Remove “${doc.title}” from this knowledge base?`)) return; setState((current) => ({ ...current, documents: current.documents.filter((item) => item.id !== doc.id) })); notify('Source removed.'); };
+  const addPdfs = async (files: File[]) => {
+    if (!knowledgeBaseId) { notify('Choose a knowledge base first.'); return; }
+    const duplicates = files.filter((file) => state.documents.some((doc) => doc.kind === 'pdf' && doc.fileName === file.name && doc.size === file.size));
+    const valid = files.filter((file) => (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) && file.size <= 20 * 1024 * 1024 && !duplicates.includes(file));
+    if (!valid.length) { notify(duplicates.length ? 'Those PDFs are already in the knowledge base.' : 'Choose PDF files up to 20 MB.'); return; }
+    setUploading(true);
+    const added: DocumentSource[] = []; const failures: string[] = [];
+    for (const file of valid) {
+      try {
+        added.push(await uploadPdfDocument(knowledgeBaseId, file));
+      } catch (error) {
+        failures.push(`${file.name}: ${error instanceof Error ? error.message : 'Upload failed.'}`);
+      }
+    }
+    setUploading(false);
+    if (added.length) {
+      setState((current) => ({ ...current, documents: [...added, ...current.documents.filter((item) => !added.some((source) => source.id === item.id))] }));
+      setPdfOpen(false);
+      setPendingPdfs([]);
+    }
+    if (failures.length && added.length) notify(`${added.length} PDF${added.length === 1 ? '' : 's'} added. ${failures[0]}`);
+    else if (failures.length) notify(failures[0]);
+    else notify(`${added.length} PDF${added.length === 1 ? '' : 's'} added for processing.`);
+  };
+  const addText = async (title: string, content: string) => {
+    if (!knowledgeBaseId) { notify('Choose a knowledge base first.'); return; }
+    try {
+      const source = await createTextDocument(knowledgeBaseId, title, content);
+      setState((current) => ({ ...current, documents: [source, ...current.documents.filter((item) => item.id !== source.id)] }));
+      setTextOpen(false);
+      notify('Text source is being indexed.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not add the text source.');
+    }
+  };
+  const remove = async (doc: DocumentSource) => {
+    if (!window.confirm(`Remove “${doc.title}” from this knowledge base?`)) return;
+    try {
+      await deleteTextDocument(doc.id);
+      setState((current) => ({ ...current, documents: current.documents.filter((item) => item.id !== doc.id) }));
+      notify('Source removed.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not remove the source.');
+    }
+  };
+  const reingest = async (doc: DocumentSource) => {
+    try {
+      await reingestDocument(doc.id);
+      setState((current) => ({ ...current, documents: current.documents.map((item) => item.id === doc.id ? { ...item, status: 'processing', processingError: undefined } : item) }));
+      notify('Source queued for re-ingestion.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not re-ingest the source.');
+    }
+  };
   return <Stack spacing={3}>
-    <div className="notice"><Alert severity="info" variant="outlined">PDF metadata and pasted text stay in this browser. File contents are not uploaded in prototype mode.</Alert><Stack direction="row" gap={1}><Button variant="outlined" startIcon={<ArticleOutlined />} onClick={() => setTextOpen(true)}>Add text</Button><Button variant="contained" startIcon={<CloudUploadOutlined />} onClick={() => setPdfOpen(true)}>Upload PDF</Button></Stack></div>
+    <div className="notice"><Alert severity="info" variant="outlined">Pasted text and PDFs are chunked and embedded in the selected knowledge base.</Alert><Stack direction="row" gap={1}><Button variant="outlined" startIcon={<ArticleOutlined />} onClick={() => setTextOpen(true)} disabled={!knowledgeBaseId}>Add text</Button><Button variant="contained" startIcon={<CloudUploadOutlined />} onClick={() => setPdfOpen(true)} disabled={!knowledgeBaseId}>Upload PDF</Button></Stack></div>
     <div className={`dropzone ${dropping ? 'dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDropping(true); }} onDragLeave={() => setDropping(false)} onDrop={(event) => { event.preventDefault(); setDropping(false); const files = Array.from(event.dataTransfer.files).filter((file) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')); if (files.length) openPdfs(files); else notify('Drop PDF files up to 20 MB.'); }}>
       <CloudUploadOutlined />
       <span className="dropzone-title">Drop PDFs to add them</span>
@@ -868,16 +1046,62 @@ function Documents({ state, setState, completeDocument, notify }: { state: Dashb
       <Button component="label" size="small" variant="outlined">Choose PDFs<input hidden multiple type="file" accept="application/pdf,.pdf" onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ''; if (files.length) openPdfs(files); }} /></Button>
     </div>
     <Paper variant="outlined" className="content-card"><Stack direction={{ xs: 'column', md: 'row' }} gap={1.5} justifyContent="space-between" mb={2}><Box><Typography variant="h6">Sources</Typography><Typography variant="body2" color="text.secondary">{state.documents.length} knowledge source{state.documents.length === 1 ? '' : 's'}</Typography></Box><Stack direction="row" gap={1}><TextField value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded fontSize="small" /></InputAdornment> }} /><Select size="small" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}><MenuItem value="all">All types</MenuItem><MenuItem value="pdf">PDFs</MenuItem><MenuItem value="text">Text</MenuItem></Select></Stack></Stack>
-      {filtered.length ? <Stack spacing={1}>{filtered.map((doc) => <Paper key={doc.id} variant="outlined" className="source-row static"><span className="source-icon">{doc.kind === 'pdf' ? <DescriptionOutlined /> : <ArticleOutlined />}</span><Box sx={{ flex: 1, minWidth: 0 }}><div className="source-title">{doc.title}</div><div className="source-url">{doc.kind === 'pdf' ? `${doc.fileName} · ${formatBytes(doc.size)}` : `${doc.content.length} characters · pasted text`}</div></Box><span className="source-meta"><span>{formatDate(doc.updatedAt)}</span><StatusChip status={doc.status} /></span><Tooltip title="Remove source"><IconButton onClick={() => remove(doc)} aria-label={`Remove ${doc.title}`}><DeleteOutlineRounded /></IconButton></Tooltip></Paper>)}</Stack> : <EmptyState icon={<DescriptionOutlined />} title="No sources found" body={state.documents.length ? 'Try a different search or filter.' : 'Upload a PDF or add written guidance to get started.'} />}
-    </Paper><PdfDialog open={pdfOpen} initialFiles={pendingPdfs} onClose={() => { setPdfOpen(false); setPendingPdfs([]); }} onSubmit={addPdfs} /><TextDialog open={textOpen} onClose={() => setTextOpen(false)} onSubmit={addText} />
+      {filtered.length ? <Stack spacing={1}>{filtered.map((doc) => <Paper key={doc.id} variant="outlined" className="source-row static"><span className="source-icon">{doc.kind === 'pdf' ? <DescriptionOutlined /> : <ArticleOutlined />}</span><Box sx={{ flex: 1, minWidth: 0 }}><div className="source-title">{doc.title}</div><div className="source-url">{doc.kind === 'pdf' ? `${doc.fileName} · ${formatBytes(doc.size)}${doc.pageCount ? ` · ${doc.pageCount} page${doc.pageCount === 1 ? '' : 's'}` : ''}` : `${doc.size?.toLocaleString() ?? doc.content.length.toLocaleString()} characters · pasted text`}</div>{doc.processingError && <div className="source-url" role="status">{doc.processingError}</div>}</Box><span className="source-meta"><span>{formatDate(doc.updatedAt)}</span><StatusChip status={doc.status} /></span><Tooltip title={doc.status === 'ready' ? 'Preview extracted text' : 'Available after processing'}><span><IconButton disabled={doc.status !== 'ready'} onClick={() => setPreviewDoc(doc)} aria-label={`Preview ${doc.title}`}><PreviewRounded fontSize="small" /></IconButton></span></Tooltip><Tooltip title="Re-ingest source"><span><IconButton disabled={doc.status === 'processing'} onClick={() => void reingest(doc)} aria-label={`Re-ingest ${doc.title}`}><RefreshRounded fontSize="small" /></IconButton></span></Tooltip><Tooltip title="Remove source"><IconButton onClick={() => void remove(doc)} aria-label={`Remove ${doc.title}`}><DeleteOutlineRounded /></IconButton></Tooltip></Paper>)}</Stack> : <EmptyState icon={<DescriptionOutlined />} title="No sources found" body={state.documents.length ? 'Try a different search or filter.' : 'Upload a PDF or add written guidance to get started.'} />}
+    </Paper><PdfDialog open={pdfOpen} initialFiles={pendingPdfs} uploading={uploading} onClose={() => { if (!uploading) { setPdfOpen(false); setPendingPdfs([]); } }} onSubmit={(files) => void addPdfs(files)} /><TextDialog open={textOpen} onClose={() => setTextOpen(false)} onSubmit={addText} /><DocumentPreviewDialog document={previewDoc} onClose={() => setPreviewDoc(null)} />
   </Stack>;
 }
 
-function PdfDialog({ open, onClose, onSubmit, initialFiles = [] }: { open: boolean; onClose: () => void; onSubmit: (files: File[]) => void; initialFiles?: File[] }) {
+function DocumentPreviewDialog({ document, onClose }: { document: DocumentSource | null; onClose: () => void }) {
+  const [preview, setPreview] = useState<DocumentPreview | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState<'readable' | 'raw'>('readable');
+  const [attempt, setAttempt] = useState(0);
+  const fullScreen = useMediaQuery('(max-width:600px)');
+
+  useEffect(() => {
+    if (!document) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setPreview(null);
+    setError('');
+    setTab('readable');
+    void getDocumentPreview(document.id, controller.signal)
+      .then(setPreview)
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load the extracted text.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [attempt, document]);
+
+  return <Dialog open={Boolean(document)} onClose={onClose} fullWidth maxWidth="lg" fullScreen={fullScreen} aria-labelledby="document-preview-title" PaperProps={{ className: 'preview-dialog' }}>
+    <DialogTitle id="document-preview-title">Extracted content</DialogTitle>
+    <DialogContent dividers className="preview-dialog-body">
+      {document && <Stack spacing={2} className="preview-dialog-stack">
+        <Box><Typography variant="h6">{preview?.title ?? document.title}</Typography><Typography variant="body2" color="text.secondary">{document.kind === 'pdf' ? document.fileName : 'Pasted text'}</Typography></Box>
+        {loading && <Stack alignItems="center" py={8}><CircularProgress aria-label="Loading extracted content" /></Stack>}
+        {error && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>}>{error}</Alert>}
+        {preview && <>
+          <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} color="text.secondary"><Typography variant="caption">Processed {formatDate(preview.updatedAt)}</Typography><Typography variant="caption">{formatBytes(preview.contentBytes)}</Typography>{preview.pageCount && <Typography variant="caption">{preview.pageCount} page{preview.pageCount === 1 ? '' : 's'}</Typography>}</Stack>
+          {preview.truncated && <Alert severity="info">This preview shows the first 1 MB of the extracted text.</Alert>}
+          <Tabs value={tab} onChange={(_, value: 'readable' | 'raw') => setTab(value)} aria-label="Extracted content view"><Tab value="readable" label="Readable" /><Tab value="raw" label="Raw" /></Tabs>
+          {preview.markdown ? tab === 'readable'
+            ? <Box className="markdown-preview"><Suspense fallback={<Typography variant="body2" color="text.secondary">Rendering preview…</Typography>}><ReactMarkdown components={{ img: () => null, a: ({ children, ...props }) => <a {...props} target="_blank" rel="noreferrer noopener">{children}</a> }}>{preview.markdown}</ReactMarkdown></Suspense></Box>
+            : <Box component="pre" className="raw-preview" aria-label="Raw extracted content">{preview.markdown}</Box>
+            : <Alert severity="info">The extracted content is empty.</Alert>}
+        </>}
+      </Stack>}
+    </DialogContent>
+    <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+  </Dialog>;
+}
+
+function PdfDialog({ open, onClose, onSubmit, initialFiles = [], uploading = false }: { open: boolean; onClose: () => void; onSubmit: (files: File[]) => void; initialFiles?: File[]; uploading?: boolean }) {
   const [files, setFiles] = useState<File[]>([]); const [dragging, setDragging] = useState(false);
   useEffect(() => { setFiles(open ? initialFiles : []); }, [open, initialFiles]);
   const choose = (event: ChangeEvent<HTMLInputElement>) => setFiles(Array.from(event.target.files ?? []));
-  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"><DialogTitle>Upload PDF documents</DialogTitle><DialogContent><Box className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); setFiles(Array.from(event.dataTransfer.files)); }}><CloudUploadOutlined /><span className="dropzone-title">Drop PDFs here</span><span className="dropzone-hint">or choose files from your computer</span><Button component="label" size="small" variant="outlined">Choose PDFs<input hidden multiple type="file" accept="application/pdf,.pdf" onChange={choose} /></Button><span className="dropzone-hint">PDF only, up to 20 MB each</span></Box>{files.length > 0 && <Stack spacing={1} mt={2}>{files.map((file) => <Paper key={`${file.name}-${file.size}`} variant="outlined" sx={{ p: 1.5 }}><Stack direction="row" alignItems="center" gap={1}><DescriptionOutlined color="primary" /><Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" noWrap>{file.name}</Typography><Typography variant="caption" color={file.size > 20 * 1024 * 1024 ? 'error' : 'text.secondary'}>{formatBytes(file.size)}</Typography></Box></Stack></Paper>)}</Stack>}</DialogContent><DialogActions><Button onClick={onClose}>Cancel</Button><Button variant="contained" disabled={!files.length} onClick={() => onSubmit(files)}>Add {files.length || ''} PDF{files.length === 1 ? '' : 's'}</Button></DialogActions></Dialog>;
+  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"><DialogTitle>Upload PDF documents</DialogTitle><DialogContent><Box className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); setFiles(Array.from(event.dataTransfer.files)); }}><CloudUploadOutlined /><span className="dropzone-title">Drop PDFs here</span><span className="dropzone-hint">or choose files from your computer</span><Button component="label" size="small" variant="outlined">Choose PDFs<input hidden multiple type="file" accept="application/pdf,.pdf" onChange={choose} /></Button><span className="dropzone-hint">PDF only, up to 20 MB each</span></Box>{files.length > 0 && <Stack spacing={1} mt={2}>{files.map((file) => <Paper key={`${file.name}-${file.size}`} variant="outlined" sx={{ p: 1.5 }}><Stack direction="row" alignItems="center" gap={1}><DescriptionOutlined color="primary" /><Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" noWrap>{file.name}</Typography><Typography variant="caption" color={file.size > 20 * 1024 * 1024 ? 'error' : 'text.secondary'}>{formatBytes(file.size)}</Typography></Box></Stack></Paper>)}</Stack>}</DialogContent><DialogActions><Button disabled={uploading} onClick={onClose}>Cancel</Button><Button variant="contained" disabled={!files.length || uploading} onClick={() => onSubmit(files)}>{uploading ? 'Uploading…' : `Add ${files.length || ''} PDF${files.length === 1 ? '' : 's'}`}</Button></DialogActions></Dialog>;
 }
 
 function TextDialog({ open, onClose, onSubmit }: { open: boolean; onClose: () => void; onSubmit: (title: string, content: string) => void }) {

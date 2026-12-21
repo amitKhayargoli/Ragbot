@@ -6,7 +6,7 @@ export type SourceStatus =
   | 'ready'
   | 'failed';
 
-export type RunStatus = 'queued' | 'processing' | 'completed' | 'failed';
+export type RunStatus = 'queued' | 'claimed' | 'processing' | 'completed' | 'failed';
 export type RunKind = 'discovery' | 'ingestion';
 
 export interface KnowledgeBase {
@@ -21,6 +21,7 @@ export interface CrawlOptions {
   pageLimit: number;
   includePaths: string;
   excludePaths: string;
+  extraUrls?: string[];
 }
 
 export interface CrawlRun {
@@ -80,6 +81,8 @@ export interface PdfSource {
   title: string;
   fileName: string;
   size: number;
+  pageCount?: number | null;
+  processingError?: string;
   status: 'ready' | 'processing' | 'failed';
   updatedAt: string;
 }
@@ -89,17 +92,33 @@ export interface TextSource {
   kind: 'text';
   title: string;
   content: string;
+  size?: number;
+  processingError?: string;
   status: 'ready' | 'processing' | 'failed';
   updatedAt: string;
 }
 
 export type DocumentSource = PdfSource | TextSource;
 
+export interface DocumentPreview {
+  documentId: string;
+  title: string;
+  kind: 'pdf' | 'text';
+  fileName: string | null;
+  status: string;
+  markdown: string;
+  contentBytes: number;
+  pageCount: number | null;
+  updatedAt: string;
+  truncated: boolean;
+}
+
 export interface DashboardState {
   documents: DocumentSource[];
 }
 
 export interface ChatbotConfiguration {
+  theme: 'light' | 'dark';
   systemPrompt: string;
   welcomeMessage: string;
   fallbackMessage: string;

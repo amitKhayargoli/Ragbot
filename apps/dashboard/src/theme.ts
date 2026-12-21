@@ -51,7 +51,8 @@ const dark: Ramp = {
   hairlineStrong: 'rgba(236, 238, 242, 0.18)',
 };
 
-export const fontSans = '"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+export const fontPrimary = '"Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif';
+export const fontSecondary = '"Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
 const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
@@ -104,23 +105,39 @@ export function createRagbotTheme(mode: PaletteMode) {
       },
     },
     typography: {
-      fontFamily: fontSans,
+      fontFamily: fontSecondary,
       htmlFontSize: 16,
-      fontSize: 14,
-      h4: { fontSize: '1.875rem', lineHeight: 1.2, fontWeight: 500, letterSpacing: '-0.02em' },
-      h5: { fontSize: '1.75rem', lineHeight: 1.2, fontWeight: 500, letterSpacing: '-0.015em', fontVariantNumeric: 'tabular-nums' },
-      h6: { fontSize: '1.0625rem', lineHeight: 1.35, fontWeight: 500, letterSpacing: 0 },
-      subtitle1: { fontSize: '0.9375rem', fontWeight: 500 },
-      subtitle2: { fontSize: '0.8125rem', fontWeight: 500, letterSpacing: 0 },
-      body1: { fontSize: '0.875rem', lineHeight: 1.55 },
-      body2: { fontSize: '0.8125rem', lineHeight: 1.5 },
-      caption: { fontSize: '0.75rem', lineHeight: 1.4, letterSpacing: 0 },
-      button: { fontSize: '0.875rem', fontWeight: 500, textTransform: 'none', letterSpacing: 0 },
+      fontSize: 13,
+      h4: { fontFamily: fontPrimary, fontSize: '28px', lineHeight: 1.35, fontWeight: 600, letterSpacing: '-0.035em' },
+      h5: { fontFamily: fontPrimary, fontSize: '20px', lineHeight: 1.35, fontWeight: 600, letterSpacing: '-0.025em', fontVariantNumeric: 'tabular-nums' },
+      h6: { fontFamily: fontPrimary, fontSize: '16px', lineHeight: 1.35, fontWeight: 600, letterSpacing: '-0.02em' },
+      subtitle1: { fontFamily: fontSecondary, fontSize: '14px', lineHeight: 1.6, fontWeight: 500 },
+      subtitle2: { fontFamily: fontSecondary, fontSize: '13px', lineHeight: 1.5, fontWeight: 500, letterSpacing: 0 },
+      body1: { fontFamily: fontSecondary, fontSize: '14px', lineHeight: 1.6, fontWeight: 400 },
+      body2: { fontFamily: fontSecondary, fontSize: '13px', lineHeight: 1.6, fontWeight: 400 },
+      caption: { fontFamily: fontSecondary, fontSize: '12px', lineHeight: 1.5, fontWeight: 400, letterSpacing: 0 },
+      button: { fontFamily: fontSecondary, fontSize: '13px', lineHeight: 1.4, fontWeight: 500, textTransform: 'none', letterSpacing: 0 },
     },
     components: {
       MuiCssBaseline: {
         styleOverrides: {
           ':root': {
+            '--font-primary': fontPrimary,
+            '--font-secondary': fontSecondary,
+            '--font-size-xs': '11px',
+            '--font-size-sm': '12px',
+            '--font-size-base': '13px',
+            '--font-size-md': '14px',
+            '--font-size-lg': '16px',
+            '--font-size-xl': '20px',
+            '--font-size-2xl': '28px',
+            '--font-size-metric': '32px',
+            '--tracking-tight': '-0.035em',
+            '--tracking-heading': '-0.025em',
+            '--tracking-normal': '0',
+            '--leading-tight': '1.2',
+            '--leading-heading': '1.35',
+            '--leading-body': '1.6',
             '--ease': ease,
             '--ease-out': 'cubic-bezier(0.23, 1, 0.32, 1)',
             '--ease-in-out': 'cubic-bezier(0.77, 0, 0.175, 1)',
@@ -163,6 +180,7 @@ export function createRagbotTheme(mode: PaletteMode) {
             minHeight: 38,
             paddingInline: 16,
             borderRadius: 8,
+            fontSize: '13px',
             boxShadow: 'none',
             transition: `transform var(--duration-release) var(--ease-spring), background-color var(--duration-hover) var(--ease-spring-hover), border-color var(--duration-hover) var(--ease-spring-hover), color var(--duration-hover) var(--ease-spring-hover)`,
             '&:active': {
@@ -221,7 +239,9 @@ export function createRagbotTheme(mode: PaletteMode) {
           root: {
             height: 22,
             borderRadius: 6,
-            fontSize: '0.75rem',
+            fontFamily: fontSecondary,
+            fontSize: '12px',
+            fontWeight: 500,
             backgroundColor: 'transparent',
             border: `1px solid ${ramp.hairline}`,
             color: ramp.secondary,
@@ -257,8 +277,8 @@ export function createRagbotTheme(mode: PaletteMode) {
           root: {
             '& .MuiTableCell-root': {
               color: ramp.muted,
-              fontSize: '0.75rem',
-              fontWeight: 400,
+              fontSize: '12px',
+              fontWeight: 500,
               borderBottomColor: ramp.hairline,
               paddingBlock: 8,
             },
@@ -267,7 +287,7 @@ export function createRagbotTheme(mode: PaletteMode) {
       },
       MuiTableCell: {
         styleOverrides: {
-          root: { borderBottomColor: ramp.hairline, fontSize: '0.8125rem' },
+          root: { borderBottomColor: ramp.hairline, fontFamily: fontSecondary, fontSize: '13px', fontWeight: 400, fontVariantNumeric: 'tabular-nums' },
         },
       },
       // Every hover surface below animates on the same slow spring as the buttons.
@@ -289,8 +309,8 @@ export function createRagbotTheme(mode: PaletteMode) {
       MuiDialog: {
         styleOverrides: { paper: { borderRadius: 14, border: `1px solid ${ramp.hairline}` } },
       },
-      MuiDialogTitle: { styleOverrides: { root: { fontSize: '1.0625rem', fontWeight: 500, paddingBottom: 8 } } },
-      MuiInputBase: { styleOverrides: { root: { fontSize: '0.875rem' } } },
+      MuiDialogTitle: { styleOverrides: { root: { fontFamily: fontPrimary, fontSize: '20px', lineHeight: 1.35, fontWeight: 600, letterSpacing: '-0.025em', paddingBottom: 8 } } },
+      MuiInputBase: { styleOverrides: { root: { fontFamily: fontSecondary, fontSize: '13px', fontWeight: 400 } } },
       MuiOutlinedInput: {
         styleOverrides: {
           root: {
@@ -303,7 +323,8 @@ export function createRagbotTheme(mode: PaletteMode) {
           },
         },
       },
-      MuiInputLabel: { styleOverrides: { root: { fontSize: '0.875rem', '&.Mui-focused': { color: ramp.secondary } } } },
+      MuiInputLabel: { styleOverrides: { root: { fontFamily: fontSecondary, fontSize: '13px', fontWeight: 500, '&.Mui-focused': { color: ramp.secondary } } } },
+      MuiFormHelperText: { styleOverrides: { root: { fontFamily: fontSecondary, fontSize: '12px', lineHeight: 1.5, fontWeight: 400 } } },
       MuiSelect: { styleOverrides: { icon: { color: ramp.muted } } },
       // MUI derives the tooltip's origin from its placement (inline style), which is already origin-aware.
       MuiTooltip: {
@@ -312,7 +333,8 @@ export function createRagbotTheme(mode: PaletteMode) {
           tooltip: {
             backgroundColor: isDark ? ramp.raised : ramp.text,
             color: isDark ? ramp.text : ramp.panel,
-            fontSize: '0.75rem',
+            fontFamily: fontSecondary,
+            fontSize: '12px',
             fontWeight: 400,
             borderRadius: 6,
             paddingBlock: 6,
@@ -346,7 +368,7 @@ export function createRagbotTheme(mode: PaletteMode) {
       },
       MuiSnackbarContent: {
         styleOverrides: {
-          root: { backgroundColor: isDark ? ramp.raised : ramp.text, color: isDark ? ramp.text : ramp.panel, borderRadius: 8, fontSize: '0.8125rem' },
+          root: { backgroundColor: isDark ? ramp.raised : ramp.text, color: isDark ? ramp.text : ramp.panel, borderRadius: 8, fontFamily: fontSecondary, fontSize: '13px' },
         },
       },
       MuiTabs: {
@@ -359,7 +381,7 @@ export function createRagbotTheme(mode: PaletteMode) {
         styleOverrides: {
           root: {
             textTransform: 'none',
-            fontSize: '0.8125rem',
+            fontSize: '13px',
             fontWeight: 400,
             minHeight: 40,
             color: ramp.muted,

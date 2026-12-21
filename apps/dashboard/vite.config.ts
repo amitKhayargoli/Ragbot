@@ -8,6 +8,8 @@ export default defineConfig(({ mode }) => {
     envDir: '../..',
     resolve: { alias: { '@': new URL('./src', import.meta.url).pathname } },
     server: {
+      port: 5173,
+      strictPort: true,
       proxy: {
         '/api': env.DASHBOARD_API_PROXY_TARGET || 'http://127.0.0.1:8000',
       },

@@ -3,7 +3,10 @@ import type {
   CrawlOptions,
   CrawlRun,
   DiscoveredPage,
+  DocumentPreview,
+  DocumentSource,
   KnowledgeBase,
+  PdfSource,
   WebsitePagePreview,
   WebsiteSource,
 } from './types';
@@ -40,6 +43,7 @@ interface WebsiteSourceWire {
     page_limit: number;
     include_paths: string;
     exclude_paths: string;
+    extra_urls?: string[];
   };
   page_count: number;
   selected_page_count: number;
@@ -70,6 +74,31 @@ interface WebsitePagePreviewWire {
   markdown: string;
   content_hash: string;
   content_bytes: number;
+  updated_at: string;
+  truncated: boolean;
+}
+
+interface TextDocumentWire {
+  id: string;
+  title: string;
+  kind?: string;
+  file_name?: string | null;
+  content_bytes: number;
+  page_count?: number | null;
+  status: string;
+  updated_at: string;
+  processing_error: string | null;
+}
+
+interface DocumentPreviewWire {
+  document_id: string;
+  title: string;
+  kind: string;
+  file_name: string | null;
+  status: string;
+  markdown: string;
+  content_bytes: number;
+  page_count: number | null;
   updated_at: string;
   truncated: boolean;
 }
@@ -116,6 +145,7 @@ function mapSource(value: WebsiteSourceWire): WebsiteSource {
       pageLimit: value.configuration.page_limit,
       includePaths: value.configuration.include_paths,
       excludePaths: value.configuration.exclude_paths,
+      extraUrls: value.configuration.extra_urls ?? [],
     },
     latestRun: value.latest_run ? mapRun(value.latest_run) : null,
   };
@@ -132,6 +162,86 @@ export async function createKnowledgeBase(name: string): Promise<KnowledgeBase> 
     body: JSON.stringify({ name, description: '' }),
   });
   return mapKnowledgeBase(value);
+}
+
+function mapDocumentStatus(status: string): DocumentSource['status'] {
+  return status === 'ready' || status === 'failed' ? status : 'processing';
+}
+
+function mapTextDocument(value: TextDocumentWire): DocumentSource {
+  const status = mapDocumentStatus(value.status);
+  if (value.kind === 'pdf') {
+    return {
+      id: value.id,
+      kind: 'pdf',
+      title: value.title,
+      fileName: value.file_name ?? `${value.title}.pdf`,
+      size: value.content_bytes,
+      pageCount: value.page_count ?? null,
+      status,
+      updatedAt: value.updated_at,
+      processingError: value.processing_error ?? undefined,
+    };
+  }
+  return {
+    id: value.id,
+    kind: 'text',
+    title: value.title,
+    content: '',
+    size: value.content_bytes,
+    status,
+    updatedAt: value.updated_at,
+    processingError: value.processing_error ?? undefined,
+  };
+}
+
+export async function listTextDocuments(knowledgeBaseId: string, signal?: AbortSignal): Promise<DocumentSource[]> {
+  const values = await request<TextDocumentWire[]>(`/api/v1/knowledge-bases/${knowledgeBaseId}/documents`, { signal });
+  return values.map(mapTextDocument);
+}
+
+export async function createTextDocument(knowledgeBaseId: string, title: string, content: string): Promise<DocumentSource> {
+  const value = await request<TextDocumentWire>(`/api/v1/knowledge-bases/${knowledgeBaseId}/documents`, {
+    method: 'POST',
+    body: JSON.stringify({ title, content }),
+  });
+  return mapTextDocument(value);
+}
+
+export async function uploadPdfDocument(knowledgeBaseId: string, file: File): Promise<PdfSource> {
+  const body = new FormData();
+  body.append('file', file, file.name);
+  const value = await request<TextDocumentWire>(`/api/v1/knowledge-bases/${knowledgeBaseId}/documents/pdf`, {
+    method: 'POST',
+    body,
+  });
+  const mapped = mapTextDocument(value);
+  if (mapped.kind !== 'pdf') throw new Error('The server did not create a PDF source.');
+  return mapped;
+}
+
+export async function getDocumentPreview(documentId: string, signal?: AbortSignal): Promise<DocumentPreview> {
+  const value = await request<DocumentPreviewWire>(`/api/v1/documents/${documentId}/preview`, { signal });
+  return {
+    documentId: value.document_id,
+    title: value.title,
+    kind: value.kind === 'pdf' ? 'pdf' : 'text',
+    fileName: value.file_name,
+    status: value.status,
+    markdown: value.markdown,
+    contentBytes: value.content_bytes,
+    pageCount: value.page_count,
+    updatedAt: value.updated_at,
+    truncated: value.truncated,
+  };
+}
+
+export async function deleteTextDocument(documentId: string): Promise<void> {
+  await request<void>(`/api/v1/documents/${documentId}`, { method: 'DELETE' });
+}
+
+export async function reingestDocument(documentId: string): Promise<void> {
+  await request<void>(`/api/v1/documents/${documentId}/reingest`, { method: 'POST', body: '{}' });
 }
 
 export async function listWebsiteSources(

@@ -2,6 +2,7 @@ import { request } from './apiClient';
 import type { Chatbot, ChatbotConfiguration, Deployment } from './types';
 
 interface ChatbotConfigurationWire {
+  theme?: 'light' | 'dark';
   system_prompt: string;
   welcome_message: string;
   fallback_message: string;
@@ -33,6 +34,7 @@ interface DeploymentWire {
 }
 
 export const defaultChatbotConfiguration: ChatbotConfiguration = {
+  theme: 'light',
   systemPrompt: 'Answer using only the supplied knowledge. Cite sources and say when the answer is unknown.',
   welcomeMessage: 'How can I help?',
   fallbackMessage: 'I could not find that in the available information.',
@@ -42,6 +44,7 @@ export const defaultChatbotConfiguration: ChatbotConfiguration = {
 
 function configurationToWire(configuration: ChatbotConfiguration): ChatbotConfigurationWire {
   return {
+    theme: configuration.theme,
     system_prompt: configuration.systemPrompt,
     welcome_message: configuration.welcomeMessage,
     fallback_message: configuration.fallbackMessage,
@@ -58,6 +61,7 @@ function mapChatbot(value: ChatbotWire): Chatbot {
     status: value.status,
     knowledgeBaseId: value.knowledge_base_id,
     configuration: {
+      theme: value.configuration.theme ?? 'light',
       systemPrompt: value.configuration.system_prompt,
       welcomeMessage: value.configuration.welcome_message,
       fallbackMessage: value.configuration.fallback_message,
@@ -141,6 +145,17 @@ export async function createDeployment(input: {
       name: input.name,
       allowed_origins: input.allowedOrigins,
     }),
+  });
+  return mapDeployment(value);
+}
+
+export async function updateDeployment(deploymentId: string, input: {
+  name: string;
+  allowedOrigins: string[];
+}): Promise<Deployment> {
+  const value = await request<DeploymentWire>(`/api/v1/deployments/${deploymentId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name: input.name, allowed_origins: input.allowedOrigins }),
   });
   return mapDeployment(value);
 }
