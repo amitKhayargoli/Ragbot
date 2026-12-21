@@ -11,7 +11,11 @@ export function LifecyclePreview() {
   const pending = useRef<PendingRequest | null>(null);
   const [requestActive, setRequestActive] = useState(false);
 
-  const sendMessage = (_message: string, lifecycle: ChatStreamLifecycle) => new Promise<void>((resolve, reject) => {
+  const sendMessage = (
+    _message: string,
+    _history: unknown[],
+    lifecycle: ChatStreamLifecycle,
+  ) => new Promise<void>((resolve, reject) => {
     const finish = () => {
       pending.current = null;
       setRequestActive(false);

@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import darkSpriteUrl from '../assets/bot-sprites.webp';
-import darkIdleUrl from '../assets/bot-idle.webp';
 import lightSpriteUrl from '../assets/bot-sprites-light.webp';
 import lightIdleUrl from '../assets/bot-idle-light.webp';
+import thinkingSpriteUrl from '../assets/bot-thinking-6.webp';
+import completionDarkSpriteUrl from '../assets/bot-thinking-complete-dark.webp';
+import completionLightSpriteUrl from '../assets/bot-thinking-complete-light.webp';
 import type { ResolvedWidgetTheme } from '../theme';
-import { BOT_FRAME_COUNT, type BotState } from './animations';
+import {
+  BOT_FRAME_COUNT,
+  getAnimationDuration,
+  getMascotSprite,
+  type BotState,
+} from './animations';
 import { resolveAssetStatus, type MascotAssetStatus } from './mascotAssets';
 import { useBotAnimation } from './useBotAnimation';
 import './BotMascot.css';
@@ -21,9 +27,19 @@ type BotMascotProps = {
 };
 
 const assetUrls = {
-  light: { sprite: lightSpriteUrl, idle: lightIdleUrl },
-  dark: { sprite: darkSpriteUrl, idle: darkIdleUrl },
-} satisfies Record<ResolvedWidgetTheme, { sprite: string; idle: string }>;
+  light: {
+    default: lightSpriteUrl,
+    thinking: thinkingSpriteUrl,
+    completion: completionLightSpriteUrl,
+    idle: lightIdleUrl,
+  },
+  dark: {
+    default: lightSpriteUrl,
+    thinking: thinkingSpriteUrl,
+    completion: completionDarkSpriteUrl,
+    idle: lightIdleUrl,
+  },
+} satisfies Record<ResolvedWidgetTheme, Record<'default' | 'thinking' | 'completion' | 'idle', string>>;
 
 const assetPromises: Partial<Record<ResolvedWidgetTheme, Promise<MascotAssetStatus>>> = {};
 
@@ -44,7 +60,11 @@ function preloadAssets(theme: ResolvedWidgetTheme): Promise<MascotAssetStatus> {
       : null;
     const spriteLoaded = forcedFailure === 'sprite' || forcedFailure === 'all'
       ? false
-      : await canLoad(urls.sprite);
+      : (await Promise.all([
+        canLoad(urls.default),
+        canLoad(urls.thinking),
+        canLoad(urls.completion),
+      ])).every(Boolean);
     const fallbackLoaded = forcedFailure === 'all' ? false : await canLoad(urls.idle);
     return resolveAssetStatus(spriteLoaded, fallbackLoaded);
   });
@@ -101,8 +121,11 @@ export function BotMascot({
   const style = {
     '--cbm-width': `${size}px`,
     '--cbm-ratio': isPortrait ? '414 / 623' : '1 / 1',
+    '--cbm-reaction-duration': `${getAnimationDuration(state)}ms`,
   };
   const position = `${(frame / (BOT_FRAME_COUNT - 1)) * 100}% center`;
+  const sprite = getMascotSprite(state);
+  const spriteUrl = urls[sprite];
   const paused = !active || !documentVisible || !inViewport;
 
   return (
@@ -111,22 +134,29 @@ export function BotMascot({
       aria-hidden="true"
       className={`cbm-root cbm-root--${crop} cbm-root--${theme} ${className}`.trim()}
       data-asset={assetStatus}
+      data-sheet={sprite}
       data-theme={theme}
       style={style}
     >
       <span className="cbm-motion" data-state={state} data-paused={paused}>
-        {assetStatus === 'failed' ? (
-          <span className="cbm-fallback-icon">✦</span>
-        ) : (
-          <span
-            className="cbm-art"
-            style={{
-              backgroundImage: `url("${assetStatus === 'sprite' ? urls.sprite : urls.idle}")`,
-              backgroundPosition: assetStatus === 'sprite' ? position : 'center',
-              backgroundSize: assetStatus === 'sprite' ? '600% 100%' : '100% 100%',
-            }}
-          />
-        )}
+        <span
+          className="cbm-reaction"
+          data-state={state}
+          data-reacting={state === 'greeting' || state === 'success' || state === 'responding'}
+        >
+          {assetStatus === 'failed' ? (
+            <span className="cbm-fallback-icon">✦</span>
+          ) : (
+            <span
+              className="cbm-art"
+              style={{
+                backgroundImage: `url("${assetStatus === 'sprite' ? spriteUrl : urls.idle}")`,
+                backgroundPosition: assetStatus === 'sprite' ? position : 'center',
+                backgroundSize: assetStatus === 'sprite' ? '600% 100%' : '100% 100%',
+              }}
+            />
+          )}
+        </span>
       </span>
     </span>
   );

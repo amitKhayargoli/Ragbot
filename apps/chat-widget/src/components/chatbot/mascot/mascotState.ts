@@ -1,39 +1,40 @@
 import type { BotState } from './animations';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming' | 'complete' | 'error';
-export type DecorativeReaction = 'greeting' | 'success' | null;
+export type DecorativeReaction = 'thinking' | 'success' | null;
 
 export type MascotStateInput = {
   phase: ChatPhase;
   reaction: DecorativeReaction;
   asleep: boolean;
-  hasDraft: boolean;
+  focused: boolean;
 };
 
 export function resolveMascotState({
   phase,
   reaction,
   asleep,
-  hasDraft,
+  focused,
 }: MascotStateInput): BotState {
   if (phase === 'error') return 'error';
-  if (phase === 'thinking') return 'thinking';
-  if (phase === 'streaming') return 'responding';
+  if (phase === 'thinking' || phase === 'streaming') return 'thinking';
+  if (focused) return 'idle';
   if (reaction) return reaction;
   if (asleep) return 'sleeping';
-  return hasDraft ? 'listening' : 'idle';
+  return 'idle';
 }
 
-export function mascotStatus(phase: ChatPhase): string {
+export function mascotStatus(phase: ChatPhase, botName = 'Ragbot'): string {
+  const name = botName.trim() || 'Ragbot';
   switch (phase) {
     case 'thinking':
-      return 'Ragbot is finding an answer.';
+      return `${name} is finding an answer.`;
     case 'streaming':
-      return 'Ragbot is responding.';
+      return `${name} is responding.`;
     case 'error':
-      return 'Ragbot could not complete the request.';
+      return `${name} could not complete the request.`;
     case 'complete':
-      return 'Ragbot finished responding.';
+      return `${name} finished responding.`;
     default:
       return '';
   }
