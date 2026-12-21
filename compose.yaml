@@ -1,0 +1,103 @@
+services:
+  mysql:
+    image: mysql:9
+    environment:
+      MYSQL_ROOT_PASSWORD: ${RAGBOT_MYSQL_ROOT_PASSWORD:?Set RAGBOT_MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ragbot
+      MYSQL_USER: ${RAGBOT_MYSQL_USER:-ragbot_app}
+      MYSQL_PASSWORD: ${RAGBOT_MYSQL_PASSWORD:?Set RAGBOT_MYSQL_PASSWORD in .env}
+    volumes:
+      - ragbot_mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ragbot_ollama:/root/.ollama
+    restart: unless-stopped
+
+  init:
+    image: ${RAGBOT_IMAGE:-ragbot:local}
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: mysql+asyncmy://${RAGBOT_MYSQL_USER:-ragbot_app}:${RAGBOT_MYSQL_PASSWORD}@mysql:3306/ragbot
+      POSTGRES_URL: ${RAGBOT_SEED_POSTGRES_URL:-}
+      RAGBOT_MYSQL_USER: ${RAGBOT_MYSQL_USER:-ragbot_app}
+      RAGBOT_MYSQL_PASSWORD: ${RAGBOT_MYSQL_PASSWORD}
+      RAGBOT_ADMIN_EMAIL: ${RAGBOT_ADMIN_EMAIL:-admin@ragbot.local}
+      RAGBOT_ADMIN_PASSWORD: ${RAGBOT_ADMIN_PASSWORD:-}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    command: ["/bin/sh", "/app/backend/scripts/container-init.sh"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  models:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull $${LLM_MODEL:-qwen3.5:4b-q4_K_M}; ollama pull $${OLLAMA_EMBEDDING_MODEL:-qwen3-embedding:4b}"]
+    env_file: .env
+    depends_on:
+      - ollama
+    restart: "no"
+
+  api:
+    image: ${RAGBOT_IMAGE:-ragbot:local}
+    build: .
+    env_file: .env
+    environment: &app_environment
+      DATABASE_URL: mysql+asyncmy://${RAGBOT_MYSQL_USER:-ragbot_app}:${RAGBOT_MYSQL_PASSWORD}@mysql:3306/ragbot
+      OLLAMA_BASE_URL: http://ollama:11434
+      LLM_BASE_URL: http://ollama:11434/v1
+      STORAGE_PATH: /app/backend/data
+      INGESTION_ENABLED: "true"
+    command: ["uvicorn", "ragbot.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    volumes: &data_volume
+      - ./backend/data:/app/backend/data
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      models:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    image: ${RAGBOT_IMAGE:-ragbot:local}
+    build: .
+    env_file: .env
+    environment: *app_environment
+    command: ["python", "-m", "ragbot.worker"]
+    volumes: *data_volume
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      models:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    image: ${RAGBOT_IMAGE:-ragbot:local}
+    build: .
+    environment:
+      API_UPSTREAM: http://api:8000
+      WEB_PORT: "8080"
+    command: ["node", "scripts/ragbot-web-server.mjs"]
+    ports:
+      - ${RAGBOT_WEB_PORT:-8080}:8080
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  ragbot_mysql:
+  ragbot_ollama:

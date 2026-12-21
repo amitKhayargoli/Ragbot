@@ -16,5 +16,8 @@ backend/.venv/
 .idea/
 .vscode/
 .data/
+data/
+.backups/
 *.sqlite3
 *.log
+.run/
